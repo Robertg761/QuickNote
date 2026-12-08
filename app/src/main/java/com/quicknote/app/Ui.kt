@@ -1,26 +1,35 @@
 package com.quicknote.app
 
 import android.Manifest
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,22 +37,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,11 +67,7 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
     val snackbar = remember { SnackbarHostState() }
 
     var showSettings by rememberSaveable { mutableStateOf(vm.prefs.apiKey.isBlank()) }
-    var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var searching by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Note?>(null) }
-    var menuOpen by remember { mutableStateOf(false) }
 
     // Ask for calendar access once, up front, so the organizer can file events.
     val calPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
@@ -78,90 +86,376 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
         } else snackbar.showSnackbar(m)
     }
 
-    if (showSettings) {
-        SettingsScreen(vm) { showSettings = false; vm.processPending() }
-        return
-    }
-
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = { Text("QuickNote", fontWeight = FontWeight.SemiBold) },
-                actions = {
-                    IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Default.Search, "Search") }
-                    IconButton(onClick = { vm.planDay() }) { Icon(Icons.Default.DateRange, "Plan my day") }
-                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More") }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text("Plan my day") }, onClick = { menuOpen = false; vm.planDay() })
-                        DropdownMenuItem(text = { Text("Export all (Markdown)") }, onClick = {
-                            menuOpen = false
-                            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "QuickNote export"); putExtra(Intent.EXTRA_TEXT, vm.exportMarkdown())
-                            }, "Export notes"))
-                        })
-                        DropdownMenuItem(text = { Text("Retry unprocessed") }, onClick = { menuOpen = false; vm.processPending() })
-                        DropdownMenuItem(text = { Text("Clear completed") }, onClick = { menuOpen = false; vm.clearDone() })
-                        DropdownMenuItem(text = { Text("Settings") }, onClick = { menuOpen = false; showSettings = true })
-                    }
-                },
-            )
-        },
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            CaptureCard(vm, activity)
-            AnimatedVisibility(searching) {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true,
-                    placeholder = { Text("Search notes, tags…") },
-                    leadingIcon = { Icon(Icons.Default.Search, null) },
-                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Clear, "Clear") } },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Filter.entries.forEach { f ->
-                    val count = NotesViewModel.filter(notes, f, "").size
-                    FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text("${f.label} $count") })
-                }
-            }
-            val shown = remember(notes, filter, query) { NotesViewModel.filter(notes, filter, query) }
-            if (shown.isEmpty()) {
-                Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        if (notes.isEmpty()) "Say or type anything above.\nClaude will tidy it up, set a priority, and put dated things on your calendar."
-                        else "Nothing here.",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(shown, key = { it.id }) { n -> NoteCard(n, vm, onEdit = { editing = n }) }
-                }
-            }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        AnimatedContent(
+            targetState = showSettings,
+            transitionSpec = {
+                if (targetState) (slideInHorizontally(tween(260)) { it / 6 } + fadeIn(tween(220))) togetherWith fadeOut(tween(150))
+                else fadeIn(tween(220)) togetherWith (slideOutHorizontally(tween(220)) { it / 6 } + fadeOut(tween(180)))
+            },
+            label = "screen",
+        ) { settings ->
+            if (settings) SettingsScreen(vm) { showSettings = false; vm.processPending() }
+            else HomeScreen(vm, activity, notes, onEdit = { editing = it }, onSettings = { showSettings = true })
         }
+
+        SnackbarHost(
+            snackbar,
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
+        ) { data -> QuickSnackbar(data) }
     }
 
     editing?.let { n -> EditDialog(n, onDismiss = { editing = null }, onSave = { vm.update(it); editing = null }) }
 
     if (briefing.loading || briefing.text != null || briefing.error != null) {
-        AlertDialog(
-            onDismissRequest = { vm.dismissBriefing() },
-            title = { Text("Your day") },
-            text = {
-                when {
-                    briefing.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(12.dp)); Text("Looking at your calendar and notes…")
-                    }
-                    briefing.error != null -> Text(briefing.error!!)
-                    else -> Text(briefing.text!!, Modifier.verticalScroll(rememberScrollState()))
-                }
-            },
-            confirmButton = { TextButton(onClick = { vm.dismissBriefing() }) { Text("Close") } },
-            dismissButton = {
-                if (briefing.text != null) TextButton(onClick = { vm.addNote("Daily plan " + LocalDate.now() + ":\n" + briefing.text); vm.dismissBriefing() }) { Text("Save as note") }
-            },
+        BriefingSheet(
+            briefing = briefing,
+            onClose = { vm.dismissBriefing() },
+            onSave = { text -> vm.addNote("Daily plan " + LocalDate.now() + ":\n" + text); vm.dismissBriefing() },
+            onRetry = { vm.planDay() },
         )
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Home
+// ---------------------------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeScreen(
+    vm: NotesViewModel,
+    activity: MainActivity,
+    notes: List<Note>,
+    onEdit: (Note) -> Unit,
+    onSettings: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+
+    val counts = remember(notes) { Filter.entries.associateWith { NotesViewModel.filter(notes, it, "").size } }
+    val shown = remember(notes, filter, query) { NotesViewModel.filter(notes, filter, query) }
+    val today = LocalDate.now()
+    val openCount = counts[Filter.OPEN] ?: 0
+    val dueToday = remember(notes) { notes.count { !it.done && it.dueLocalDate == today } }
+    val pendingCount = remember(notes) { notes.count { it.state != ProcessState.PROCESSED } }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .nestedScroll(scroll.nestedScrollConnection)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+    ) {
+        HomeHeader(
+            state = scroll.state,
+            searching = searching,
+            query = query,
+            onQuery = { query = it },
+            onSearch = { searching = it; if (!it) query = "" },
+            openCount = openCount,
+            dueToday = dueToday,
+            pendingCount = pendingCount,
+            onPlanDay = { vm.planDay() },
+            onExport = {
+                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "QuickNote export"); putExtra(Intent.EXTRA_TEXT, vm.exportMarkdown())
+                }, "Export notes"))
+            },
+            onRetry = { vm.processPending() },
+            onClearDone = { vm.clearDone() },
+            onSettings = onSettings,
+        )
+
+        CaptureCard(vm, activity)
+
+        FilterRow(filter = filter, counts = counts, onSelect = { filter = it })
+
+        AnimatedVisibility(searching && query.isNotBlank()) {
+            Text(
+                "${shown.size} result${if (shown.size == 1) "" else "s"} for “${query.trim()}”",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp),
+            )
+        }
+
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        NotesList(
+            notes = shown,
+            grouped = filter == Filter.ALL || filter == Filter.OPEN,
+            vm = vm,
+            onEdit = onEdit,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = navBottom + 48.dp),
+        )
+    }
+}
+
+private fun greeting(now: LocalTime = LocalTime.now()) = when (now.hour) {
+    in 5..11 -> "Good morning"
+    in 12..16 -> "Good afternoon"
+    in 17..21 -> "Good evening"
+    else -> "Good night"
+}
+
+/**
+ * Two-part header: a pinned 56dp action row, and a collapsing area (date, greeting, Plan-my-day card)
+ * that folds away as the notes list scrolls, driven by an exit-until-collapsed scroll behavior.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeHeader(
+    state: TopAppBarState,
+    searching: Boolean,
+    query: String,
+    onQuery: (String) -> Unit,
+    onSearch: (Boolean) -> Unit,
+    openCount: Int,
+    dueToday: Int,
+    pendingCount: Int,
+    onPlanDay: () -> Unit,
+    onExport: () -> Unit,
+    onRetry: () -> Unit,
+    onClearDone: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    val collapsed = state.collapsedFraction
+    val hello = greeting()
+    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(60.dp).padding(start = 8.dp, end = 4.dp), contentAlignment = Alignment.CenterStart) {
+            AnimatedContent(
+                targetState = searching,
+                transitionSpec = { (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.96f)) togetherWith fadeOut(tween(120)) },
+                label = "search",
+            ) { isSearching ->
+                if (isSearching) {
+                    SearchPill(query, onQuery, onClose = { onSearch(false) }, Modifier.padding(start = 8.dp, end = 12.dp))
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f).padding(start = 12.dp)) {
+                            // Brand mark while expanded, greeting once collapsed.
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.graphicsLayer { alpha = (1f - collapsed * 2f).coerceIn(0f, 1f) },
+                            ) {
+                                Icon(painterResource(R.drawable.shell_sparkle), null, tint = SparkColor, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("QuickNote", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(
+                                hello, style = MaterialTheme.typography.titleLarge, maxLines = 1,
+                                modifier = Modifier.graphicsLayer { alpha = ((collapsed - 0.5f) * 2f).coerceIn(0f, 1f) },
+                            )
+                        }
+                        AnimatedVisibility(collapsed > 0.6f, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                            IconButton(onClick = onPlanDay) {
+                                Icon(painterResource(R.drawable.shell_sparkle), "Plan my day", tint = MaterialTheme.colorScheme.tertiary)
+                            }
+                        }
+                        IconButton(onClick = { onSearch(true) }) { Icon(Icons.Default.Search, "Search") }
+                        OverflowMenu(pendingCount, onPlanDay, onExport, onRetry, onClearDone, onSettings)
+                    }
+                }
+            }
+        }
+
+        CollapsingArea(state) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp)
+                    .graphicsLayer { alpha = (1f - collapsed * 1.6f).coerceIn(0f, 1f) },
+            ) {
+                Text(
+                    LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d")).uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(hello, style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(start = 4.dp))
+                Spacer(Modifier.height(14.dp))
+                PlanDayCard(openCount, dueToday, onPlanDay)
+            }
+        }
+    }
+}
+
+/** Lays out its content at full height but only shows the part left after the header's scroll offset. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CollapsingArea(state: TopAppBarState, content: @Composable () -> Unit) {
+    var measured by remember { mutableIntStateOf(0) }
+    LaunchedEffect(measured) { if (measured > 0) state.heightOffsetLimit = -measured.toFloat() }
+    Layout(content, Modifier.fillMaxWidth().clipToBounds()) { measurables, constraints ->
+        val p = measurables.first().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+        measured = p.height
+        val offset = state.heightOffset.roundToInt().coerceIn(-p.height, 0)
+        layout(p.width, p.height + offset) { p.placeRelative(0, offset) }
+    }
+}
+
+@Composable
+private fun PlanDayCard(openCount: Int, dueToday: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        color = scheme.surfaceContainerLow,
+        tonalElevation = 1.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(40.dp).clip(MaterialTheme.shapes.small).background(scheme.tertiaryContainer),
+                contentAlignment = Alignment.Center,
+            ) { Icon(painterResource(R.drawable.shell_sparkle), null, tint = scheme.tertiary, modifier = Modifier.size(22.dp)) }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Plan my day", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+                val sub = when {
+                    openCount == 0 -> "Claude lines up your calendar and tasks"
+                    dueToday > 0 -> "$openCount open · $dueToday due today"
+                    else -> "$openCount open · Claude lines them up with your calendar"
+                }
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = scheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SearchPill(query: String, onQuery: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(scheme.surfaceContainerHigh),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search") }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text("Search notes, tags…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
+            BasicTextField(
+                value = query, onValueChange = onQuery, singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                cursorBrush = SolidColor(scheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        }
+        AnimatedVisibility(query.isNotEmpty(), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+            IconButton(onClick = { onQuery("") }) { Icon(Icons.Default.Clear, "Clear search") }
+        }
+    }
+}
+
+@Composable
+private fun OverflowMenu(
+    pendingCount: Int,
+    onPlanDay: () -> Unit,
+    onExport: () -> Unit,
+    onRetry: () -> Unit,
+    onClearDone: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "More") }
+        DropdownMenu(
+            expanded = open, onDismissRequest = { open = false },
+            shape = MaterialTheme.shapes.medium,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 2.dp, shadowElevation = 6.dp,
+        ) {
+            @Composable
+            fun item(label: String, icon: @Composable () -> Unit, trailing: String? = null, action: () -> Unit) = DropdownMenuItem(
+                text = { Text(label, style = MaterialTheme.typography.bodyLarge) },
+                leadingIcon = icon,
+                trailingIcon = trailing?.let { { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+                onClick = { open = false; action() },
+                contentPadding = PaddingValues(horizontal = 16.dp),
+            )
+            item("Plan my day", { Icon(painterResource(R.drawable.shell_sparkle), null, tint = MaterialTheme.colorScheme.tertiary) }, action = onPlanDay)
+            item("Export as Markdown", { Icon(painterResource(R.drawable.shell_export), null) }, action = onExport)
+            item("Retry unprocessed", { Icon(Icons.Default.Refresh, null) }, trailing = pendingCount.takeIf { it > 0 }?.toString(), action = onRetry)
+            item("Clear completed", { Icon(painterResource(R.drawable.shell_sweep), null) }, action = onClearDone)
+            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            item("Settings", { Icon(Icons.Default.Settings, null) }, action = onSettings)
+        }
+    }
+}
+
+@Composable
+private fun FilterRow(filter: Filter, counts: Map<Filter, Int>, onSelect: (Filter) -> Unit) {
+    LazyRow(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        items(Filter.entries) { f -> FilterPill(f.label, counts[f] ?: 0, selected = f == filter) { onSelect(f) } }
+    }
+}
+
+@Composable
+private fun FilterPill(label: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (selected) scheme.primary else scheme.surfaceContainerHigh, tween(200), label = "pillBg")
+    val fg by animateColorAsState(if (selected) scheme.onPrimary else scheme.onSurfaceVariant, tween(200), label = "pillFg")
+    Row(
+        Modifier.height(36.dp).clip(CircleShape).background(bg).clickable(onClick = onClick).padding(start = 14.dp, end = if (count > 0) 6.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = fg)
+        if (count > 0) {
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier.defaultMinSize(minWidth = 24.dp).height(24.dp).clip(CircleShape)
+                    .background(if (selected) scheme.onPrimary.copy(alpha = 0.18f) else scheme.surfaceContainerLowest)
+                    .padding(horizontal = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(count.toString(), style = MaterialTheme.typography.labelMedium, color = fg) }
+        }
+    }
+}
+
+@Composable
+private fun QuickSnackbar(data: SnackbarData) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = scheme.inverseSurface,
+        contentColor = scheme.inverseOnSurface,
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
+    ) {
+        Row(Modifier.padding(start = 18.dp, end = 6.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(data.visuals.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
+            data.visuals.actionLabel?.let { label ->
+                TextButton(onClick = { data.performAction() }, colors = ButtonDefaults.textButtonColors(contentColor = scheme.inversePrimary)) {
+                    Text(label, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
+}
+
+// TEMP-STUB: replaced by NoteList.kt's NotesList at merge time
+@Composable
+fun NotesList(
+    notes: List<Note>,
+    grouped: Boolean,
+    vm: NotesViewModel,
+    onEdit: (Note) -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+) {
+    LazyColumn(modifier, contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(notes, key = { it.id }) { n -> NoteCard(n, vm, onEdit = { onEdit(n) }) }
+    }
+}

@@ -1,4 +1,11 @@
 <resources>
-    <style name="Theme.QuickNote" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Pre-Compose window: matches the app background so there's no white flash on launch. -->
+    <style name="Theme.QuickNote" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/qn_background</item>
+        <item name="android:colorAccent">#FF3D3A9E</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
     <color name="ic_bg">#FF2B2A6B</color>
+    <color name="qn_background">#FFF6F6FA</color>
 </resources>
