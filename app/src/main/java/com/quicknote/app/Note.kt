@@ -1,0 +1,71 @@
+package com.quicknote.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.UUID
+
+enum class Priority { HIGH, MEDIUM, LOW }
+enum class ProcessState { PENDING, PROCESSED, FAILED }
+
+data class Note(
+    val id: String = UUID.randomUUID().toString(),
+    val createdAt: Long = System.currentTimeMillis(),
+    val rawText: String,
+    val title: String = "",
+    val body: String = "",
+    val priority: Priority = Priority.MEDIUM,
+    val category: String = "note",
+    val dueDate: String? = null,   // yyyy-MM-dd
+    val dueTime: String? = null,   // HH:mm
+    val durationMinutes: Int? = null,
+    val tags: List<String> = emptyList(),
+    val wantsCalendar: Boolean = false,
+    val calendarEventId: Long? = null,
+    val done: Boolean = false,
+    val state: ProcessState = ProcessState.PENDING,
+    val error: String? = null,
+) {
+    val displayTitle: String get() = title.ifBlank { rawText.lineSequence().first().take(80) }
+    val displayBody: String get() = body.ifBlank { rawText }
+
+    val dueLocalDate: LocalDate? get() = dueDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val dueLocalTime: LocalTime? get() = dueTime?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id); put("createdAt", createdAt); put("rawText", rawText)
+        put("title", title); put("body", body); put("priority", priority.name)
+        put("category", category); put("dueDate", dueDate ?: JSONObject.NULL)
+        put("dueTime", dueTime ?: JSONObject.NULL)
+        put("durationMinutes", durationMinutes ?: JSONObject.NULL)
+        put("tags", JSONArray(tags)); put("wantsCalendar", wantsCalendar)
+        put("calendarEventId", calendarEventId ?: JSONObject.NULL)
+        put("done", done); put("state", state.name); put("error", error ?: JSONObject.NULL)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): Note {
+            fun optStr(k: String) = if (o.isNull(k)) null else o.optString(k).ifBlank { null }
+            val tagArr = o.optJSONArray("tags") ?: JSONArray()
+            return Note(
+                id = o.getString("id"),
+                createdAt = o.optLong("createdAt"),
+                rawText = o.optString("rawText"),
+                title = o.optString("title"),
+                body = o.optString("body"),
+                priority = runCatching { Priority.valueOf(o.optString("priority")) }.getOrDefault(Priority.MEDIUM),
+                category = o.optString("category", "note"),
+                dueDate = optStr("dueDate"),
+                dueTime = optStr("dueTime"),
+                durationMinutes = if (o.isNull("durationMinutes")) null else o.optInt("durationMinutes"),
+                tags = (0 until tagArr.length()).map { tagArr.getString(it) },
+                wantsCalendar = o.optBoolean("wantsCalendar"),
+                calendarEventId = if (o.isNull("calendarEventId")) null else o.optLong("calendarEventId"),
+                done = o.optBoolean("done"),
+                state = runCatching { ProcessState.valueOf(o.optString("state")) }.getOrDefault(ProcessState.PENDING),
+                error = optStr("error"),
+            )
+        }
+    }
+}

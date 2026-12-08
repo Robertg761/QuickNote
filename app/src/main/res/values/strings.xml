@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">QuickNote</string>
+    <string name="shortcut_voice">Voice note</string>
+</resources>

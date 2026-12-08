@@ -1,0 +1,12 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="voice"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_mic"
+        android:shortcutShortLabel="@string/shortcut_voice">
+        <intent
+            android:action="com.quicknote.app.VOICE"
+            android:targetPackage="com.quicknote.app"
+            android:targetClass="com.quicknote.app.MainActivity" />
+    </shortcut>
+</shortcuts>
