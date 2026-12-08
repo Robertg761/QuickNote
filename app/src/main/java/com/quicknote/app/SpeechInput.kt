@@ -14,6 +14,8 @@ class SpeechInput(
     private val onFinal: (String) -> Unit,
     private val onListeningChanged: (Boolean) -> Unit,
     private val onError: (String) -> Unit,
+    /** Input loudness normalized to 0..1, called many times per second while listening. */
+    private val onLevel: (Float) -> Unit = {},
 ) {
     private var recognizer: SpeechRecognizer? = null
 
@@ -26,9 +28,10 @@ class SpeechInput(
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = onListeningChanged(true)
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            // rmsdB is roughly -2 (silence) .. 10 (loud speech) on most engines.
+            override fun onRmsChanged(rmsdB: Float) = onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() = onLevel(0f)
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(partialResults: Bundle?) {
                 partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onPartial)
@@ -38,6 +41,7 @@ class SpeechInput(
                 onFinal(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty())
             }
             override fun onError(error: Int) {
+                onLevel(0f)
                 onListeningChanged(false)
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that — tap the mic to try again."
@@ -60,6 +64,7 @@ class SpeechInput(
     fun stop() {
         recognizer?.let { it.stopListening(); it.destroy() }
         recognizer = null
+        onLevel(0f)
         onListeningChanged(false)
     }
 }
