@@ -444,18 +444,3 @@ private fun QuickSnackbar(data: SnackbarData) {
         }
     }
 }
-
-// TEMP-STUB: replaced by NoteList.kt's NotesList at merge time
-@Composable
-fun NotesList(
-    notes: List<Note>,
-    grouped: Boolean,
-    vm: NotesViewModel,
-    onEdit: (Note) -> Unit,
-    modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(),
-) {
-    LazyColumn(modifier, contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(notes, key = { it.id }) { n -> NoteCard(n, vm, onEdit = { onEdit(n) }) }
-    }
-}
