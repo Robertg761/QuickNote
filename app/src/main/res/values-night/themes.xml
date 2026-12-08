@@ -1,0 +1,10 @@
+<resources>
+    <!-- Dark pre-Compose window so dark-mode launches don't flash white. -->
+    <style name="Theme.QuickNote" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/qn_background</item>
+        <item name="android:colorAccent">#FFB9B7FF</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="qn_background">#FF0F0F15</color>
+</resources>

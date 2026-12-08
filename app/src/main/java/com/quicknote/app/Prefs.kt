@@ -33,5 +33,15 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("calendar_context", true)
         set(v) = sp.edit().putBoolean("calendar_context", v).apply()
 
+    /** "SYSTEM", "LIGHT" or "DARK" (see ThemeMode). */
+    var themeMode: String
+        get() = sp.getString("theme_mode", "SYSTEM") ?: "SYSTEM"
+        set(v) = sp.edit().putString("theme_mode", v).apply()
+
+    /** Use Android 12+ wallpaper colors instead of the QuickNote palette. */
+    var dynamicColor: Boolean
+        get() = sp.getBoolean("dynamic_color", false)
+        set(v) = sp.edit().putBoolean("dynamic_color", v).apply()
+
     companion object { const val DEFAULT_MODEL = "claude-haiku-5-5" }
 }
