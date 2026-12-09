@@ -125,6 +125,8 @@ class ScreenshotTest {
     }
 
     @Test fun add_to_idea() {
+        // No microphone here, so the box opens ready for typing instead of listening.
+        org.robolectric.Shadows.shadowOf(ctx as android.app.Application).denyPermissions(android.Manifest.permission.RECORD_AUDIO)
         launch()
         compose.onNodeWithText("Call the dentist").performClick()
         compose.mainClock.advanceTimeBy(800)
