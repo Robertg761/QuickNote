@@ -144,6 +144,15 @@ class ScreenshotTest {
         shot("11_reminder_dialog")
     }
 
+    @Test fun new_folder_dialog() {
+        launch()
+        compose.onAllNodesWithText("All notes")[1].performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithText("New folder").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        shot("12_new_folder_dialog")
+    }
+
     @Test fun all_notes() {
         launch()
         compose.onNodeWithText("All").performClick()
