@@ -71,6 +71,13 @@ data class Note(
 
     val inTrash: Boolean get() = deletedAt != null
 
+    /**
+     * Something to do, as opposed to something to remember. Ideas, plain notes and journal
+     * entries only count once they have a date or a reminder; they get no tick circle and stay
+     * out of Now, so a thought worth keeping never turns into a chore.
+     */
+    val isAction: Boolean get() = category.lowercase() in ACTION_CATEGORIES || dueDate != null || reminderAt != null
+
     /** The moment this note is due: its date and time, or the end of its day when it has no time. */
     val dueAtMillis: Long? get() {
         val d = dueLocalDate ?: return null
@@ -86,6 +93,8 @@ data class Note(
     val hasUpcomingReminder: Boolean get() = reminderAt != null && reminderAt > System.currentTimeMillis()
 
     companion object {
+        val ACTION_CATEGORIES = setOf("task", "event", "reminder", "shopping")
+
         fun fromJson(o: JSONObject): Note {
             fun optStr(k: String) = if (o.isNull(k)) null else o.optString(k).ifBlank { null }
             val tagArr = o.optJSONArray("tags") ?: JSONArray()

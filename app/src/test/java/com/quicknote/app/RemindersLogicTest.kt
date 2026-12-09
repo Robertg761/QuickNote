@@ -94,6 +94,21 @@ class RemindersLogicTest {
         assertEquals("pinned idea", NotesViewModel.sorted(list).first().displayTitle)
     }
 
+    @Test fun ideasAreNotToDosUntilTheyGetADate() {
+        assertFalse(Note(rawText = "x", category = "idea").isAction)
+        assertFalse(Note(rawText = "x").isAction) // a plain note
+        assertFalse(Note(rawText = "x", category = "journal").isAction)
+        assertTrue(Note(rawText = "x", category = "task").isAction)
+        assertTrue(Note(rawText = "x", category = "shopping").isAction)
+        assertTrue(Note(rawText = "x", category = "idea", dueDate = "2026-03-12").isAction)
+        assertTrue(Note(rawText = "x", category = "note", reminderAt = 5L).isAction)
+        // An important idea still stays out of Now: Now is for things to do.
+        val t = ms(now)
+        val idea = Note(rawText = "big idea", title = "big idea", category = "idea", priority = Priority.HIGH, state = ProcessState.PROCESSED)
+        val task = Note(rawText = "big task", title = "big task", category = "task", priority = Priority.HIGH, state = ProcessState.PROCESSED)
+        assertEquals(listOf("big task"), NotesViewModel.pickNow(listOf(idea, task), t, now.toLocalDate()).map { it.displayTitle })
+    }
+
     @Test fun searchCanBeLimitedToOneFolder() {
         val home = Note(rawText = "x", folder = "Home")
         val work = Note(rawText = "y", folder = "Work")

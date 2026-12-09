@@ -152,6 +152,7 @@ private enum class Section(val title: String) {
     HIGH("High priority"),
     LATER("Later"),
     ANYTIME("Anytime"),
+    IDEAS("Ideas and notes"),
     DONE("Done"),
 }
 
@@ -173,6 +174,7 @@ private fun sectionOf(n: Note, today: LocalDate): Section {
             else -> Section.LATER
         }
     }
+    if (!n.isAction) return Section.IDEAS
     return if (n.priority == Priority.HIGH) Section.HIGH else Section.ANYTIME
 }
 
@@ -446,7 +448,9 @@ private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showF
     SwipeToDismissBox(
         state = state,
         modifier = modifier,
-        enableDismissFromEndToStart = !n.done,
+        // Ideas have nothing to tick off or postpone, so they don't swipe.
+        enableDismissFromStartToEnd = n.isAction || n.done,
+        enableDismissFromEndToStart = n.isAction && !n.done,
         backgroundContent = { SwipeBackground(state.dismissDirection, state.targetValue, n.done, shape) },
     ) {
         NoteItem(n, vm, onEdit, showFolder, openNow)
@@ -551,7 +555,11 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                 .padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
         ) {
             Row(verticalAlignment = Alignment.Top) {
-                RoundCheck(checked = checked, high = n.priority == Priority.HIGH, onToggle = toggle)
+                if (n.isAction || checked) RoundCheck(checked = checked, high = n.priority == Priority.HIGH, onToggle = toggle)
+                else Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    // Something to remember, not to do: a quiet mark of its kind instead of a tick circle.
+                    Icon(categoryIcon(n.category), null, tint = cs.outline, modifier = Modifier.size(18.dp))
+                }
                 Spacer(Modifier.width(6.dp))
                 Column(Modifier.weight(1f).padding(top = 6.dp).alpha(contentAlpha)) {
                     Text(
@@ -927,6 +935,10 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!n.isAction && !n.done) PillAction(
+                        rememberVectorPainter(Icons.Outlined.CheckCircle), "Make it a to-do",
+                        onClick = { vm.makeAction(n.id) },
+                    )
                     if (!n.done) PillAction(
                         painterResource(R.drawable.shell_pin), if (n.pinned) "Unpin" else "Pin",
                         tint = if (n.pinned) cs.primary else cs.onSurfaceVariant,

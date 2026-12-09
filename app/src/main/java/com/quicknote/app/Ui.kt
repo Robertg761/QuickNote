@@ -287,6 +287,8 @@ private fun HomeScreen(
     }
     val today = LocalDate.now()
     val openCount = remember(inFolder) { inFolder.count { !it.done } }
+    // Only things to do count towards "caught up"; ideas are never a backlog.
+    val openActions = remember(inFolder) { inFolder.count { !it.done && it.isAction } }
     val dueToday = remember(inFolder) { inFolder.count { !it.done && it.dueLocalDate == today } }
     val doneToday = remember(notes) { NotesViewModel.doneToday(notes) }
     val sweepCount = remember(notes) { NotesViewModel.sweepCandidates(notes).size }
@@ -308,7 +310,7 @@ private fun HomeScreen(
                 title = title,
                 headline = headline,
                 folder = (folderFilter as? FolderFilter.In)?.name,
-                summary = summaryLine(openCount, dueToday, doneToday),
+                summary = summaryLine(openActions, dueToday, doneToday),
                 onTitle = { showFolders = true },
                 searching = searching,
                 query = query,

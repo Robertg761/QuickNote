@@ -454,6 +454,12 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         _message.value = "Date removed. It's resting in All."
     }
 
+    /** Turns an idea or plain note into something to do: it gets a tick circle and can show up in Now. */
+    fun makeAction(id: String) = viewModelScope.launch {
+        mutate { list -> list.map { if (it.id == id) it.copy(category = "task") else it } }
+        _message.value = "It's a to-do now"
+    }
+
     /** Pins a note to the top of Now, or lets it go back to its usual place. */
     fun togglePin(id: String) = viewModelScope.launch {
         mutate { list -> list.map { if (it.id == id) it.copy(pinned = !it.pinned, inShade = false) else it } }
@@ -639,7 +645,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val rest = open.filter { n -> !n.pinned && fresh.none { it.id == n.id } }
             val dueToday = rest.filter { it.dueLocalDate == today && !it.isLate(nowMs) }.sortedWith(byDueTime.thenBy { it.priority.ordinal })
             val late = rest.filter { it.isLate(nowMs) }.sortedByDescending { it.dueAtMillis ?: it.reminderAt ?: 0L }
-            val high = rest.filter { it.dueLocalDate == null && it.priority == Priority.HIGH && !it.isLate(nowMs) }
+            val high = rest.filter { it.isAction && it.dueLocalDate == null && it.priority == Priority.HIGH && !it.isLate(nowMs) }
             return pinned + fresh + (dueToday + late + high).take(NOW_MAX)
         }
 
