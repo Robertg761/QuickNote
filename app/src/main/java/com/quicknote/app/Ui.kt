@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.quicknote.app.update.AppUpdater
+import com.quicknote.app.update.UpdateSheet
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -78,6 +80,16 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
         }
     }
 
+    // Sonder-style updates: offer a newer GitHub release once per version, and show its sheet on request.
+    val updater = remember { AppUpdater.get(ctx) }
+    val updates by updater.state.collectAsStateWithLifecycle()
+    val updateSheet by updater.sheetOpen.collectAsStateWithLifecycle()
+    LaunchedEffect(updates.available?.version) {
+        val v = updates.available?.version ?: return@LaunchedEffect
+        val r = snackbar.showSnackbar("QuickNote $v is available", actionLabel = "Update", withDismissAction = true, duration = SnackbarDuration.Long)
+        if (r == SnackbarResult.ActionPerformed) updater.showSheet()
+    }
+
     LaunchedEffect(message) {
         val m = message ?: return@LaunchedEffect
         vm.consumeMessage()
@@ -105,6 +117,8 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
         ) { data -> QuickSnackbar(data) }
     }
+
+    if (updateSheet && updates.available != null) UpdateSheet(updater, onDismiss = { updater.hideSheet() })
 
     editing?.let { n -> EditDialog(n, onDismiss = { editing = null }, onSave = { vm.update(it); editing = null }) }
 
