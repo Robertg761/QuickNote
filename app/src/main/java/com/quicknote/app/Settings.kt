@@ -112,6 +112,7 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                 }
             }
 
+            Spacer(Modifier.height(12.dp))
             SettingsGroup {
                 SwitchRow(
                     "File notes into folders automatically", autoFolder,
