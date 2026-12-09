@@ -40,92 +40,98 @@ import java.time.ZoneOffset
 import java.time.temporal.TemporalAdjusters
 
 // ---------------------------------------------------------------------------------------------
-// Folder row on the home screen
+// Folder switcher: opened from the home title. Holds every folder action that used to crowd the
+// home screen (new folder, AI organize, folders & rules).
 // ---------------------------------------------------------------------------------------------
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun FolderRow(
+fun FolderSheet(
     folders: List<String>,
     counts: Map<String, Int>,
     unfiled: Int,
+    total: Int,
     selected: FolderFilter,
     onSelect: (FolderFilter) -> Unit,
-    onLongPress: (String) -> Unit,
+    onFolderActions: (String) -> Unit,
     onNew: () -> Unit,
     onOrganize: () -> Unit,
     onManage: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    LazyRow(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        item(key = "all") {
-            FolderChip("All folders", null, selected == FolderFilter.All, icon = null) { onSelect(FolderFilter.All) }
-        }
-        if (folders.isNotEmpty()) item(key = "unfiled") {
-            FolderChip("Unfiled", unfiled, selected == FolderFilter.Unfiled, icon = null) { onSelect(FolderFilter.Unfiled) }
-        }
-        items(folders, key = { "f_$it" }) { f ->
-            val isSel = selected is FolderFilter.In && selected.name.equals(f, ignoreCase = true)
-            FolderChip(f, counts[f.lowercase()] ?: 0, isSel, icon = painterResource(R.drawable.ic_folder),
-                onLongClick = { onLongPress(f) }) { onSelect(if (isSel) FolderFilter.All else FolderFilter.In(f)) }
-        }
-        item(key = "new") {
-            AssistChip(
-                onClick = onNew,
-                label = { Text("New folder") },
-                leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) },
-                shape = CircleShape,
-            )
-        }
-        item(key = "organize") {
-            AssistChip(
-                onClick = onOrganize,
-                label = { Text("Organize with AI") },
-                leadingIcon = { Icon(painterResource(R.drawable.shell_sparkle), null, Modifier.size(18.dp), tint = scheme.tertiary) },
-                shape = CircleShape,
-            )
-        }
-        if (folders.isNotEmpty()) item(key = "manage") {
-            AssistChip(
-                onClick = onManage,
-                label = { Text("Folders & rules") },
-                leadingIcon = { Icon(Icons.Default.Settings, null, Modifier.size(18.dp)) },
-                shape = CircleShape,
-            )
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = scheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
+            Text("Folders", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
+            FolderOption(rememberVectorPainter(Icons.Default.Home), "All notes", total, selected == FolderFilter.All) { onSelect(FolderFilter.All) }
+            if (folders.isNotEmpty()) {
+                FolderOption(painterResource(R.drawable.list_ic_note), "Unfiled", unfiled, selected == FolderFilter.Unfiled) { onSelect(FolderFilter.Unfiled) }
+            }
+            folders.forEach { f ->
+                val isSel = selected is FolderFilter.In && selected.name.equals(f, ignoreCase = true)
+                FolderOption(
+                    painterResource(R.drawable.ic_folder), f, counts[f.lowercase()] ?: 0, isSel,
+                    onLongClick = { onFolderActions(f) },
+                ) { onSelect(FolderFilter.In(f)) }
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = scheme.outlineVariant)
+            SheetAction(rememberVectorPainter(Icons.Default.Add), "New folder", onClick = onNew)
+            SheetAction(painterResource(R.drawable.shell_sparkle), "Organize with AI", tint = scheme.tertiary, onClick = onOrganize)
+            if (folders.isNotEmpty()) SheetAction(rememberVectorPainter(Icons.Default.Settings), "Folders & rules", onClick = onManage)
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FolderChip(
+private fun FolderOption(
+    icon: androidx.compose.ui.graphics.painter.Painter,
     label: String,
-    count: Int?,
+    count: Int,
     selected: Boolean,
-    icon: androidx.compose.ui.graphics.painter.Painter?,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bg = if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow
-    val fg = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+    val bg by androidx.compose.animation.animateColorAsState(
+        if (selected) scheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent, label = "folderBg")
     Row(
-        Modifier.height(32.dp).clip(CircleShape).background(bg)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        Modifier.fillMaxWidth().height(52.dp).clip(MaterialTheme.shapes.medium).background(bg)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClick?.let { "Rename or delete" })
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) { Icon(icon, null, Modifier.size(16.dp), tint = fg); Spacer(Modifier.width(6.dp)) }
-        Text(label, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1)
-        if (count != null && count > 0) {
-            Spacer(Modifier.width(6.dp))
-            Text(count.toString(), style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.7f))
+        Icon(icon, null, Modifier.size(20.dp), tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Text(
+            label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        if (count > 0) Text(count.toString(), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+        if (onLongClick != null) {
+            IconButton(onClick = onLongClick, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.MoreVert, "Folder options for $label", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            }
         }
+    }
+}
+
+@Composable
+private fun SheetAction(
+    icon: androidx.compose.ui.graphics.painter.Painter,
+    label: String,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).clip(MaterialTheme.shapes.medium).clickable(onClick = onClick).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = tint)
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

@@ -6,33 +6,23 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.quicknote.app.update.AppUpdater
 import com.quicknote.app.update.UpdateSheet
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,20 +32,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
@@ -100,11 +95,18 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
     }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // Settings slides over the home screen, which recedes a little underneath for a sense of depth.
         AnimatedContent(
             targetState = showSettings,
             transitionSpec = {
-                if (targetState) (slideInHorizontally(tween(260)) { it / 6 } + fadeIn(tween(220))) togetherWith fadeOut(tween(150))
-                else fadeIn(tween(220)) togetherWith (slideOutHorizontally(tween(220)) { it / 6 } + fadeOut(tween(180)))
+                val t = if (targetState) {
+                    (slideInHorizontally(Motion.placement) { it / 3 } + fadeIn(tween(220))) togetherWith
+                        (scaleOut(tween(260), targetScale = 0.94f) + fadeOut(tween(200)))
+                } else {
+                    (scaleIn(tween(260), initialScale = 0.94f) + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(Motion.placement) { it / 3 } + fadeOut(tween(180)))
+                }
+                t using SizeTransform(clip = false)
             },
             label = "screen",
         ) { settings ->
@@ -114,7 +116,8 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
 
         SnackbarHost(
             snackbar,
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding()
+                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (showSettings) 8.dp else 84.dp),
         ) { data -> QuickSnackbar(data) }
     }
 
@@ -142,7 +145,8 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Home
+// Home: a quiet header (date, folder title, one summary line), one row of view tabs, the list,
+// and a floating composer docked at the bottom where your thumb already is.
 // ---------------------------------------------------------------------------------------------
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -159,10 +163,12 @@ private fun HomeScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val listState = rememberLazyListState()
 
     var folderFilter by remember { mutableStateOf<FolderFilter>(FolderFilter.All) }
     var extra by remember { mutableStateOf(SearchFilters()) }
     var showFilters by remember { mutableStateOf(false) }
+    var showFolders by remember { mutableStateOf(false) }
     var newFolder by remember { mutableStateOf(false) }
     var folderActions by remember { mutableStateOf<String?>(null) }
     var manageFolders by remember { mutableStateOf(false) }
@@ -171,6 +177,7 @@ private fun HomeScreen(
     val folders = remember(notes, ownFolders) { vm.allFolders(notes) }
     val folderCounts = remember(notes) { notes.filter { !it.done && it.folder != null }.groupingBy { it.folder!!.lowercase() }.eachCount() }
     val unfiledCount = remember(notes) { notes.count { !it.done && it.folder == null } }
+    val totalOpen = remember(notes) { notes.count { !it.done } }
     val allTags = remember(notes) { notes.flatMap { it.tags }.map { it.lowercase() }.distinct().sorted() }
     // If the selected folder disappears (deleted or renamed), fall back to all notes.
     LaunchedEffect(folders) {
@@ -180,83 +187,112 @@ private fun HomeScreen(
     // Lowercased text per note, rebuilt only when notes change, so typing stays instant.
     val index = remember(notes) { Search.index(notes) }
     val inFolder = remember(notes, folderFilter, extra) { notes.filter { folderFilter.matches(it) && extra.matches(it) } }
-    val counts = remember(inFolder) { Filter.entries.associateWith { NotesViewModel.filter(inFolder, it, "").size } }
     val shown = remember(notes, filter, query, folderFilter, extra, index) {
         NotesViewModel.filter(notes, filter, query, folderFilter, extra, index)
     }
     val today = LocalDate.now()
-    val openCount = counts[Filter.OPEN] ?: 0
-    val dueToday = remember(notes) { notes.count { !it.done && it.dueLocalDate == today } }
+    val openCount = remember(inFolder) { inFolder.count { !it.done } }
+    val dueToday = remember(inFolder) { inFolder.count { !it.done && it.dueLocalDate == today } }
+    val overdue = remember(inFolder) { inFolder.count { !it.done && it.dueLocalDate?.isBefore(today) == true } }
     val pendingCount = remember(notes) { notes.count { it.state != ProcessState.PROCESSED } }
+    val title = when (val f = folderFilter) {
+        FolderFilter.All -> "All notes"
+        FolderFilter.Unfiled -> "Unfiled"
+        is FolderFilter.In -> f.name
+    }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .nestedScroll(scroll.nestedScrollConnection)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-    ) {
-        HomeHeader(
-            state = scroll.state,
-            searching = searching,
-            query = query,
-            onQuery = { query = it },
-            onSearch = { searching = it; if (!it) { query = ""; extra = SearchFilters() } },
-            filterCount = extra.count,
-            onFilters = { showFilters = true },
-            openCount = openCount,
-            dueToday = dueToday,
-            pendingCount = pendingCount,
-            onPlanDay = { vm.planDay() },
-            onExport = {
-                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "QuickNote export"); putExtra(Intent.EXTRA_TEXT, vm.exportMarkdown())
-                }, "Export notes"))
-            },
-            onRetry = { vm.processPending() },
-            onClearDone = { vm.clearDone() },
-            onOrganize = { vm.organizeIdeas() },
-            onSettings = onSettings,
-        )
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+        Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
+            HomeHeader(
+                state = scroll.state,
+                scrolled = listState.canScrollBackward,
+                title = title,
+                summary = summaryLine(openCount, dueToday, overdue),
+                onTitle = { showFolders = true },
+                searching = searching,
+                query = query,
+                onQuery = { query = it },
+                onSearch = { searching = it; if (!it) { query = ""; extra = SearchFilters() } },
+                filterCount = extra.count,
+                onFilters = { showFilters = true },
+                pendingCount = pendingCount,
+                onPlanDay = { vm.planDay() },
+                onExport = {
+                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "QuickNote export"); putExtra(Intent.EXTRA_TEXT, vm.exportMarkdown())
+                    }, "Export notes"))
+                },
+                onRetry = { vm.processPending() },
+                onClearDone = { vm.clearDone() },
+                onOrganize = { vm.organizeIdeas() },
+                onSettings = onSettings,
+            )
 
-        CaptureCard(vm, activity)
+            FilterTabs(filter = filter, onSelect = { filter = it })
 
-        FolderRow(
-            folders = folders, counts = folderCounts, unfiled = unfiledCount, selected = folderFilter,
-            onSelect = { folderFilter = it },
-            onLongPress = { folderActions = it },
-            onNew = { newFolder = true },
-            onOrganize = { vm.organizeIdeas() },
-            onManage = { manageFolders = true },
-        )
+            AnimatedVisibility(
+                searching && (query.isNotBlank() || !extra.isEmpty),
+                enter = fadeIn(tween(160)) + expandVertically(Motion.size),
+                exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
+            ) {
+                val what = if (query.isNotBlank()) " for “${query.trim()}”" else ""
+                val withFilters = if (!extra.isEmpty) " · ${extra.count} filter${if (extra.count == 1) "" else "s"}" else ""
+                Text(
+                    "${shown.size} result${if (shown.size == 1) "" else "s"}$what$withFilters",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 2.dp),
+                )
+            }
 
-        FilterRow(filter = filter, counts = counts, onSelect = { filter = it })
-
-        AnimatedVisibility(searching && (query.isNotBlank() || !extra.isEmpty)) {
-            val what = if (query.isNotBlank()) " for “${query.trim()}”" else ""
-            val withFilters = if (!extra.isEmpty) " · ${extra.count} filter${if (extra.count == 1) "" else "s"}" else ""
-            Text(
-                "${shown.size} result${if (shown.size == 1) "" else "s"}$what$withFilters",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp),
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            NotesList(
+                notes = shown,
+                grouped = filter == Filter.ALL || filter == Filter.OPEN,
+                vm = vm,
+                onEdit = onEdit,
+                state = listState,
+                showFolder = folderFilter == FolderFilter.All,
+                emptyTitle = when {
+                    searching && (query.isNotBlank() || !extra.isEmpty) -> "No matches"
+                    notes.isEmpty() -> "Nothing here yet"
+                    else -> "All clear"
+                },
+                emptyBody = when {
+                    searching && (query.isNotBlank() || !extra.isEmpty) -> "Try a different word, #tag or filter."
+                    notes.isEmpty() -> "Say or type a thought below. QuickNote tidies it up and files it for you."
+                    else -> "Nothing in this view. Capture something new below."
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = navBottom + 96.dp),
             )
         }
 
-        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        NotesList(
-            notes = shown,
-            grouped = filter == Filter.ALL || filter == Filter.OPEN,
-            vm = vm,
-            onEdit = onEdit,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = navBottom + 48.dp),
+        // The list softly fades out under the composer instead of ending at a hard edge.
+        val bg = MaterialTheme.colorScheme.background
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 96.dp)
+                .background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), 0.45f to bg.copy(alpha = 0.92f), 1f to bg)),
         )
+        Composer(vm, activity, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding())
     }
 
+    if (showFolders) {
+        FolderSheet(
+            folders = folders, counts = folderCounts, unfiled = unfiledCount, total = totalOpen, selected = folderFilter,
+            onSelect = { folderFilter = it; showFolders = false },
+            onFolderActions = { folderActions = it },
+            onNew = { newFolder = true },
+            onOrganize = { showFolders = false; vm.organizeIdeas() },
+            onManage = { showFolders = false; manageFolders = true },
+            onDismiss = { showFolders = false },
+        )
+    }
     if (showFilters) FilterSheet(extra, allTags, onChange = { extra = it }, onDismiss = { showFilters = false })
     if (newFolder) {
         TextInputDialog("New folder", placeholder = "e.g. App ideas", confirmLabel = "Create", onDismiss = { newFolder = false }) {
-            vm.createFolder(it)?.let { f -> folderFilter = FolderFilter.In(f) }
+            vm.createFolder(it)?.let { f -> folderFilter = FolderFilter.In(f); showFolders = false }
             newFolder = false
         }
     }
@@ -271,29 +307,30 @@ private fun HomeScreen(
     if (manageFolders) ManageFoldersSheet(vm, folders, folderCounts, onDismiss = { manageFolders = false })
 }
 
-private fun greeting(now: LocalTime = LocalTime.now()) = when (now.hour) {
-    in 5..11 -> "Good morning"
-    in 12..16 -> "Good afternoon"
-    in 17..21 -> "Good evening"
-    else -> "Good night"
-}
+private fun summaryLine(open: Int, dueToday: Int, overdue: Int): String = buildList {
+    add(if (open == 0) "All caught up" else "$open open")
+    if (dueToday > 0) add("$dueToday due today")
+    if (overdue > 0) add("$overdue overdue")
+}.joinToString("  ·  ")
 
 /**
- * Two-part header: a pinned 56dp action row, and a collapsing area (date, greeting, Plan-my-day card)
- * that folds away as the notes list scrolls, driven by an exit-until-collapsed scroll behavior.
+ * Two-part header: a pinned 56dp action row, and a large title area (date, folder name, summary)
+ * that folds away as the list scrolls. Once folded, the folder name moves into the action row.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeHeader(
     state: TopAppBarState,
+    scrolled: Boolean,
+    title: String,
+    summary: String,
+    onTitle: () -> Unit,
     searching: Boolean,
     query: String,
     onQuery: (String) -> Unit,
     onSearch: (Boolean) -> Unit,
     filterCount: Int,
     onFilters: () -> Unit,
-    openCount: Int,
-    dueToday: Int,
     pendingCount: Int,
     onPlanDay: () -> Unit,
     onOrganize: () -> Unit,
@@ -303,39 +340,39 @@ private fun HomeHeader(
     onSettings: () -> Unit,
 ) {
     val collapsed = state.collapsedFraction
-    val hello = greeting()
+    val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().statusBarsPadding()) {
-        Box(Modifier.fillMaxWidth().height(60.dp).padding(start = 8.dp, end = 4.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().height(56.dp).padding(start = 8.dp, end = 4.dp), contentAlignment = Alignment.CenterStart) {
             AnimatedContent(
                 targetState = searching,
-                transitionSpec = { (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.96f)) togetherWith fadeOut(tween(120)) },
+                transitionSpec = {
+                    (fadeIn(tween(220)) + scaleIn(Motion.soft(), initialScale = 0.94f)) togetherWith
+                        (fadeOut(tween(120)) + scaleOut(tween(150), targetScale = 0.98f))
+                },
                 label = "search",
             ) { isSearching ->
                 if (isSearching) {
-                    SearchPill(query, onQuery, onClose = { onSearch(false) }, filterCount, onFilters, Modifier.padding(start = 8.dp, end = 12.dp))
+                    SearchPill(query, onQuery, onClose = { onSearch(false) }, filterCount, onFilters, Modifier.padding(start = 4.dp, end = 8.dp))
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f).padding(start = 12.dp)) {
-                            // Brand mark while expanded, greeting once collapsed.
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.graphicsLayer { alpha = (1f - collapsed * 2f).coerceIn(0f, 1f) },
-                            ) {
-                                Icon(painterResource(R.drawable.shell_sparkle), null, tint = SparkColor, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("QuickNote", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Text(
-                                hello, style = MaterialTheme.typography.titleLarge, maxLines = 1,
-                                modifier = Modifier.graphicsLayer { alpha = ((collapsed - 0.5f) * 2f).coerceIn(0f, 1f) },
-                            )
-                        }
-                        AnimatedVisibility(collapsed > 0.6f, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-                            IconButton(onClick = onPlanDay) {
-                                Icon(painterResource(R.drawable.shell_sparkle), "Plan my day", tint = MaterialTheme.colorScheme.tertiary)
-                            }
+                        // The folder name slides up into the bar as the big title scrolls away.
+                        Row(
+                            Modifier.weight(1f).padding(start = 8.dp).clip(CircleShape).clickable(enabled = collapsed > 0.55f, onClick = onTitle)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .graphicsLayer {
+                                    val t = ((collapsed - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                                    alpha = t
+                                    translationY = (1f - t) * 12.dp.toPx()
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         }
                         IconButton(onClick = { onSearch(true) }) { Icon(Icons.Default.Search, "Search") }
+                        IconButton(onClick = onPlanDay) {
+                            Icon(painterResource(R.drawable.shell_sparkle), "Plan my day", tint = scheme.tertiary, modifier = Modifier.size(22.dp))
+                        }
                         OverflowMenu(pendingCount, onPlanDay, onOrganize, onExport, onRetry, onClearDone, onSettings)
                     }
                 }
@@ -344,21 +381,53 @@ private fun HomeHeader(
 
         CollapsingArea(state) {
             Column(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp)
-                    .graphicsLayer { alpha = (1f - collapsed * 1.6f).coerceIn(0f, 1f) },
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
+                    .graphicsLayer {
+                        alpha = (1f - collapsed * 1.6f).coerceIn(0f, 1f)
+                        val s = 1f - 0.04f * collapsed
+                        scaleX = s; scaleY = s
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
+                    },
             ) {
                 Text(
                     LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d")).uppercase(),
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp),
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp),
                 )
-                Spacer(Modifier.height(2.dp))
-                Text(hello, style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(start = 4.dp))
-                Spacer(Modifier.height(14.dp))
-                PlanDayCard(openCount, dueToday, onPlanDay)
+                Row(
+                    Modifier.clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "Switch folder", role = Role.Button, onClick = onTitle)
+                        .padding(start = 8.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AnimatedContent(
+                        targetState = title,
+                        transitionSpec = {
+                            (fadeIn(tween(200, delayMillis = 60)) + slideInVertically(Motion.placement) { it / 2 }) togetherWith
+                                (fadeOut(tween(120)) + slideOutVertically(Motion.placement) { -it / 2 }) using SizeTransform(clip = false)
+                        },
+                        label = "title",
+                    ) { t ->
+                        Text(t, style = MaterialTheme.typography.headlineLarge, color = scheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        Modifier.size(28.dp).clip(CircleShape).background(scheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.KeyboardArrowDown, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) }
+                }
+                AnimatedContent(
+                    targetState = summary,
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
+                    label = "summary",
+                ) { s ->
+                    Text(s, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
+                }
             }
         }
+        // A hairline appears only once content scrolls under the header.
+        val line by animateFloatAsState(if (scrolled) 1f else 0f, tween(200), label = "hairline")
+        HorizontalDivider(Modifier.graphicsLayer { alpha = line }, thickness = 1.dp, color = scheme.outlineVariant)
     }
 }
 
@@ -373,37 +442,6 @@ private fun CollapsingArea(state: TopAppBarState, content: @Composable () -> Uni
         measured = p.height
         val offset = state.heightOffset.roundToInt().coerceIn(-p.height, 0)
         layout(p.width, p.height + offset) { p.placeRelative(0, offset) }
-    }
-}
-
-@Composable
-private fun PlanDayCard(openCount: Int, dueToday: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.large,
-        color = scheme.surfaceContainerLow,
-        tonalElevation = 1.dp,
-        shadowElevation = 0.dp,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(40.dp).clip(MaterialTheme.shapes.small).background(scheme.tertiaryContainer),
-                contentAlignment = Alignment.Center,
-            ) { Icon(painterResource(R.drawable.shell_sparkle), null, tint = scheme.tertiary, modifier = Modifier.size(22.dp)) }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Plan my day", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
-                val sub = when {
-                    openCount == 0 -> "Claude lines up your calendar and tasks"
-                    dueToday > 0 -> "$openCount open · $dueToday due today"
-                    else -> "$openCount open · Claude lines them up with your calendar"
-                }
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = scheme.onSurfaceVariant)
-        }
     }
 }
 
@@ -485,35 +523,43 @@ private fun OverflowMenu(
     }
 }
 
+/**
+ * View tabs with a single pill that glides between them. The pill's position and width are
+ * measured from the tabs themselves, so it fits any label length.
+ */
 @Composable
-private fun FilterRow(filter: Filter, counts: Map<Filter, Int>, onSelect: (Filter) -> Unit) {
-    LazyRow(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        items(Filter.entries) { f -> FilterPill(f.label, counts[f] ?: 0, selected = f == filter) { onSelect(f) } }
-    }
-}
-
-@Composable
-private fun FilterPill(label: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+private fun FilterTabs(filter: Filter, onSelect: (Filter) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) scheme.primary else scheme.surfaceContainerHigh, tween(200), label = "pillBg")
-    val fg by animateColorAsState(if (selected) scheme.onPrimary else scheme.onSurfaceVariant, tween(200), label = "pillFg")
-    Row(
-        Modifier.height(36.dp).clip(CircleShape).background(bg).clickable(onClick = onClick).padding(start = 14.dp, end = if (count > 0) 6.dp else 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val density = LocalDensity.current
+    val bounds = remember { mutableStateMapOf<Filter, Pair<Int, Int>>() }
+    val target = bounds[filter]
+    val x by animateIntAsState(target?.first ?: 0, Motion.soft(), label = "tabX")
+    val w by animateIntAsState(target?.second ?: 0, Motion.soft(), label = "tabW")
+    Box(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = fg)
-        if (count > 0) {
-            Spacer(Modifier.width(6.dp))
+        if (target != null) {
             Box(
-                Modifier.defaultMinSize(minWidth = 24.dp).height(24.dp).clip(CircleShape)
-                    .background(if (selected) scheme.onPrimary.copy(alpha = 0.18f) else scheme.surfaceContainerLowest)
-                    .padding(horizontal = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(count.toString(), style = MaterialTheme.typography.labelMedium, color = fg) }
+                Modifier.offset { IntOffset(x, 0) }.width(with(density) { w.toDp() }).height(36.dp)
+                    .clip(CircleShape).background(scheme.onSurface),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Filter.entries.forEach { f ->
+                val selected = f == filter
+                val fg by animateColorAsState(if (selected) scheme.surface else scheme.onSurfaceVariant, tween(180), label = "tabFg")
+                Box(
+                    Modifier.onPlaced { bounds[f] = it.positionInParent().x.roundToInt() to it.size.width }
+                        .height(36.dp).clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() }, indication = null,
+                            role = Role.Tab, onClick = { onSelect(f) },
+                        )
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(f.label, style = MaterialTheme.typography.labelLarge, color = fg) }
+            }
         }
     }
 }
