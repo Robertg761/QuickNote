@@ -43,5 +43,26 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("dynamic_color", false)
         set(v) = sp.edit().putBoolean("dynamic_color", v).apply()
 
+    /** Folders the user created, in their chosen order (folders can also exist only on notes). */
+    var folders: List<String>
+        get() = runCatching {
+            val a = org.json.JSONArray(sp.getString("folders", "[]"))
+            (0 until a.length()).map { a.getString(it) }
+        }.getOrDefault(emptyList())
+        set(v) = sp.edit().putString("folders", org.json.JSONArray(v).toString()).apply()
+
+    /** Simple keyword rules that file new notes into folders without AI. */
+    var folderRules: List<FolderRule>
+        get() = runCatching {
+            val a = org.json.JSONArray(sp.getString("folder_rules", "[]"))
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                FolderRule(o.getString("keyword"), o.getString("folder"))
+            }
+        }.getOrDefault(emptyList())
+        set(v) = sp.edit().putString("folder_rules", org.json.JSONArray().apply {
+            v.forEach { put(org.json.JSONObject().put("keyword", it.keyword).put("folder", it.folder)) }
+        }.toString()).apply()
+
     companion object { const val DEFAULT_MODEL = "claude-haiku-5-5" }
 }

@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -65,6 +67,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -602,6 +605,16 @@ private fun MetaLine(n: Note, done: Boolean) {
                 Text("High", style = MaterialTheme.typography.labelMedium, color = muted)
             }
         }
+        n.folder?.let { MetaItem(painterResource(R.drawable.ic_folder), it, muted) }
+        n.reminderAt?.let { at ->
+            val upcoming = at > System.currentTimeMillis()
+            MetaItem(
+                rememberVectorPainter(Icons.Outlined.Notifications),
+                reminderLabel(at).replaceFirstChar { it.uppercase() },
+                if (upcoming && !done) cs.tertiary else muted,
+                contentDescription = "Reminder",
+            )
+        }
         val shown = n.tags.take(3)
         shown.forEach { Text("#$it", style = MaterialTheme.typography.labelMedium, color = cs.primary.copy(alpha = 0.85f)) }
         if (n.tags.size > shown.size) Text("+${n.tags.size - shown.size}", style = MaterialTheme.typography.labelMedium, color = muted)
@@ -709,6 +722,19 @@ private fun AttentionBanner(message: String, onRetry: () -> Unit) {
 private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val ctx = LocalContext.current
+    var moving by remember { mutableStateOf(false) }
+    var reminding by remember { mutableStateOf(false) }
+    if (moving) {
+        val all by vm.notes.collectAsState()
+        MoveToFolderDialog(
+            current = n.folder, folders = vm.allFolders(all),
+            onDismiss = { moving = false },
+            onPick = { vm.moveToFolder(n.id, it); moving = false },
+        )
+    }
+    if (reminding) {
+        ReminderDialog(n, onDismiss = { reminding = false }, onSet = { vm.setReminder(n.id, it); reminding = false })
+    }
     Column(Modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().padding(start = 48.dp, top = 14.dp)) {
         if (n.body.isNotBlank() && n.body.trim() != n.rawText.trim()) {
@@ -740,8 +766,14 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
         }
     }
     Spacer(Modifier.height(14.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.SpaceEvenly) {
         ActionButton(rememberVectorPainter(Icons.Outlined.Edit), "Edit", onClick = onEdit)
+        ActionButton(painterResource(R.drawable.ic_folder), if (n.folder == null) "Folder" else "Move", onClick = { moving = true })
+        ActionButton(
+            rememberVectorPainter(Icons.Outlined.Notifications), if (n.hasUpcomingReminder) "Reminder" else "Remind",
+            tint = if (n.hasUpcomingReminder) cs.tertiary else cs.onSurfaceVariant,
+            onClick = { reminding = true },
+        )
         ActionButton(painterResource(R.drawable.list_ic_sparkle), "Re-sort", onClick = { vm.reprocess(n.id) })
         if (n.dueLocalDate != null) {
             if (n.calendarEventId == null) {

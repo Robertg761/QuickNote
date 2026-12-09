@@ -16,6 +16,16 @@ import java.time.LocalDate
 
 enum class Filter(val label: String) { ALL("All"), HIGH("High"), UPCOMING("Upcoming"), OPEN("Open"), DONE("Done") }
 
+/** The AI's proposed filing: folder -> note ids. [newFolders] are folders that don't exist yet. */
+data class OrganizePlan(
+    val loading: Boolean = false,
+    val groups: Map<String, List<String>> = emptyMap(),
+    val newFolders: Set<String> = emptySet(),
+    val error: String? = null,
+) {
+    val visible: Boolean get() = loading || error != null || groups.isNotEmpty()
+}
+
 data class Briefing(val loading: Boolean = false, val text: String? = null, val error: String? = null)
 
 class NotesViewModel(app: Application) : AndroidViewModel(app) {
@@ -34,9 +44,148 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private val _briefing = MutableStateFlow(Briefing())
     val briefing: StateFlow<Briefing> = _briefing.asStateFlow()
 
+    private val _folderList = MutableStateFlow(prefs.folders)
+    private val _rules = MutableStateFlow(prefs.folderRules)
+    val rules: StateFlow<List<FolderRule>> = _rules.asStateFlow()
+
+    private val _organize = MutableStateFlow(OrganizePlan())
+    val organize: StateFlow<OrganizePlan> = _organize.asStateFlow()
+
     private var lastDeleted: Note? = null
 
-    init { processPending() }
+    init {
+        processPending()
+        Reminders.rescheduleAll(ctx, _notes.value)
+        // The reminder notification's Done / Snooze buttons edit notes on disk; pick those up.
+        NotesBus.listener = { viewModelScope.launch { reload() } }
+    }
+
+    override fun onCleared() { NotesBus.listener = null }
+
+    /** Re-read notes from disk (after a reminder action changed them while the app was open). */
+    suspend fun reload() = writeLock.withLock {
+        _notes.value = withContext(Dispatchers.IO) { store.load() }
+    }
+
+    fun reloadAsync() { viewModelScope.launch { reload() } }
+
+    // ---- Folders ------------------------------------------------------------------------------
+
+    /** Folders the user made plus any that notes are filed in, in the user's order. */
+    fun allFolders(notes: List<Note>): List<String> {
+        val own = _folderList.value
+        val extra = notes.mapNotNull { it.folder }.distinctBy { it.lowercase() }
+            .filter { f -> own.none { it.equals(f, ignoreCase = true) } }.sortedBy { it.lowercase() }
+        return own + extra
+    }
+
+    val folderNames: StateFlow<List<String>> = _folderList.asStateFlow()
+
+    private fun saveFolders(list: List<String>) {
+        val clean = list.map { cleanFolderName(it) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+        _folderList.value = clean
+        prefs.folders = clean
+    }
+
+    fun createFolder(name: String): String? {
+        val n = cleanFolderName(name)
+        if (n.isEmpty()) return null
+        val existing = allFolders(_notes.value).firstOrNull { it.equals(n, ignoreCase = true) }
+        if (existing != null) return existing
+        saveFolders(_folderList.value + n)
+        return n
+    }
+
+    fun renameFolder(old: String, new: String) = viewModelScope.launch {
+        val n = cleanFolderName(new)
+        if (n.isEmpty() || n == old) return@launch
+        val folders = allFolders(_notes.value)
+        saveFolders(folders.map { if (it.equals(old, ignoreCase = true)) n else it })
+        _rules.value = _rules.value.map { if (it.folder.equals(old, ignoreCase = true)) it.copy(folder = n) else it }
+        prefs.folderRules = _rules.value
+        mutate { list -> list.map { if (it.folder.equals(old, ignoreCase = true)) it.copy(folder = n) else it } }
+    }
+
+    /** Deletes the folder only; its notes become unfiled. */
+    fun deleteFolder(name: String) = viewModelScope.launch {
+        saveFolders(allFolders(_notes.value).filterNot { it.equals(name, ignoreCase = true) })
+        _rules.value = _rules.value.filterNot { it.folder.equals(name, ignoreCase = true) }
+        prefs.folderRules = _rules.value
+        mutate { list -> list.map { if (it.folder.equals(name, ignoreCase = true)) it.copy(folder = null) else it } }
+    }
+
+    fun moveToFolder(id: String, folder: String?) = viewModelScope.launch {
+        val f = folder?.let { createFolder(it) }
+        mutate { list -> list.map { if (it.id == id) it.copy(folder = f) else it } }
+    }
+
+    fun addRule(keyword: String, folder: String) {
+        val k = keyword.trim()
+        val f = createFolder(folder) ?: return
+        if (k.isEmpty()) return
+        _rules.value = _rules.value.filterNot { it.keyword.equals(k, ignoreCase = true) } + FolderRule(k, f)
+        prefs.folderRules = _rules.value
+    }
+
+    fun removeRule(rule: FolderRule) {
+        _rules.value = _rules.value - rule
+        prefs.folderRules = _rules.value
+    }
+
+    /** File every unfiled note that matches a rule (used right after adding a rule). */
+    fun applyRulesToUnfiled() = viewModelScope.launch {
+        val rules = _rules.value
+        var count = 0
+        mutate { list -> list.map { n -> FolderRules.apply(n, rules).also { if (it.folder != n.folder) count++ } } }
+        if (count > 0) _message.value = "Filed $count note${if (count == 1) "" else "s"}"
+    }
+
+    // ---- AI: organize ideas into folders ------------------------------------------------------
+
+    fun organizeIdeas(includeFiled: Boolean = false) {
+        val key = prefs.apiKey
+        if (key.isBlank()) { _organize.value = OrganizePlan(error = "Add your Claude API key in Settings first."); return }
+        val candidates = _notes.value.filter { !it.done && (includeFiled || it.folder == null) }
+        if (candidates.isEmpty()) {
+            _message.value = if (includeFiled) "No open notes to organize." else "Everything is already in a folder."
+            return
+        }
+        _organize.value = OrganizePlan(loading = true)
+        viewModelScope.launch {
+            _organize.value = try {
+                val existing = allFolders(_notes.value)
+                val groups = withContext(Dispatchers.IO) { ClaudeOrganizer(key, prefs.model).organizeFolders(candidates, existing) }
+                if (groups.isEmpty()) OrganizePlan(error = "Claude couldn't find a way to group these notes.")
+                else OrganizePlan(
+                    groups = groups,
+                    newFolders = groups.keys.filter { g -> existing.none { it.equals(g, ignoreCase = true) } }.toSet(),
+                )
+            } catch (e: Exception) {
+                OrganizePlan(error = e.message ?: "Something went wrong")
+            }
+        }
+    }
+
+    fun applyOrganize(plan: OrganizePlan) = viewModelScope.launch {
+        val target = mutableMapOf<String, String>()
+        plan.groups.forEach { (folder, ids) -> val f = createFolder(folder) ?: folder; ids.forEach { target[it] = f } }
+        mutate { list -> list.map { n -> target[n.id]?.let { n.copy(folder = it) } ?: n } }
+        _organize.value = OrganizePlan()
+        val newCount = plan.newFolders.size
+        _message.value = "Filed ${target.size} note${if (target.size == 1) "" else "s"}" +
+            if (newCount > 0) " into $newCount new folder${if (newCount == 1) "" else "s"}" else ""
+    }
+
+    fun dismissOrganize() { _organize.value = OrganizePlan() }
+
+    // ---- Reminders ----------------------------------------------------------------------------
+
+    fun setReminder(id: String, at: Long?) = viewModelScope.launch {
+        mutate { list -> list.map { if (it.id == id) it.copy(reminderAt = at) else it } }
+        val n = get(id) ?: return@launch
+        if (at == null) Reminders.cancel(ctx, id) else Reminders.schedule(ctx, n)
+        _message.value = if (at == null) "Reminder removed" else "Reminder set for ${reminderLabel(at)}"
+    }
 
     fun consumeMessage() { _message.value = null }
 
@@ -50,7 +199,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun addNote(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
-        val note = Note(rawText = trimmed)
+        val note = FolderRules.apply(Note(rawText = trimmed), _rules.value)
         viewModelScope.launch {
             mutate { listOf(note) + it }
             process(note.id)
@@ -96,7 +245,13 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                     _message.value = "Added to calendar: ${organized.displayTitle}"
                 }
             }
-            mutate { list -> list.map { if (it.id == id) final.copy(done = it.done) else it } }
+            val rules = _rules.value
+            mutate { list ->
+                list.map {
+                    // Keep what the user set while Claude was working (done, folder, reminder).
+                    if (it.id == id) FolderRules.apply(final.copy(done = it.done, folder = it.folder, reminderAt = it.reminderAt), rules) else it
+                }
+            }
         } catch (e: OrganizerException) {
             mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.FAILED, error = e.message) else it } }
         } catch (e: Exception) {
@@ -108,10 +263,12 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleDone(id: String) = viewModelScope.launch {
         mutate { list -> list.map { if (it.id == id) it.copy(done = !it.done) else it } }
+        get(id)?.let { Reminders.schedule(ctx, it) } // cancels when done, re-arms when reopened
     }
 
     fun update(edited: Note) = viewModelScope.launch {
         mutate { list -> list.map { if (it.id == edited.id) edited else it } }
+        Reminders.schedule(ctx, edited)
     }
 
     fun setPriority(id: String, p: Priority) = viewModelScope.launch {
@@ -137,6 +294,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(id: String) = viewModelScope.launch {
         lastDeleted = get(id)
+        Reminders.cancel(ctx, id)
         mutate { list -> list.filterNot { it.id == id } }
         _message.value = "UNDO_DELETE"
     }
@@ -145,6 +303,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val n = lastDeleted ?: return@launch
         lastDeleted = null
         mutate { list -> (list + n).sortedByDescending { it.createdAt } }
+        Reminders.schedule(ctx, n)
     }
 
     /** Calendar events are only deleted once a delete is final (snackbar dismissed). */
@@ -154,7 +313,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         n.calendarEventId?.let { evId -> viewModelScope.launch(Dispatchers.IO) { CalendarHelper.deleteEvent(ctx, evId) } }
     }
 
-    fun clearDone() = viewModelScope.launch { mutate { list -> list.filterNot { it.done } } }
+    fun clearDone() = viewModelScope.launch {
+        _notes.value.filter { it.done }.forEach { Reminders.cancel(ctx, it.id) }
+        mutate { list -> list.filterNot { it.done } }
+    }
 
     fun planDay() {
         val key = prefs.apiKey
@@ -185,6 +347,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 n.priority.name.lowercase() + " priority", n.category,
                 n.dueDate?.let { "due $it${n.dueTime?.let { t -> " $t" } ?: ""}" },
                 n.tags.takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" },
+                n.folder?.let { "folder: $it" },
+                n.reminderAt?.let { "reminder ${reminderLabel(it)}" },
             )
             append("_").append(meta.joinToString(" · ")).append("_\n\n")
             append(n.displayBody).append("\n\n")
@@ -200,9 +364,16 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 .thenByDescending { it.createdAt }
         )
 
-        fun filter(list: List<Note>, f: Filter, query: String): List<Note> {
+        fun filter(
+            list: List<Note>,
+            f: Filter,
+            query: String,
+            folder: FolderFilter = FolderFilter.All,
+            extra: SearchFilters = SearchFilters(),
+            index: Map<String, String>? = null,
+        ): List<Note> {
             val today = LocalDate.now()
-            val q = query.trim().lowercase()
+            val idx = if (query.isBlank()) emptyMap() else index ?: Search.index(list)
             return sorted(list).filter { n ->
                 val matchesFilter = when (f) {
                     Filter.ALL -> true
@@ -211,8 +382,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                     Filter.OPEN -> !n.done
                     Filter.DONE -> n.done
                 }
-                matchesFilter && (q.isEmpty() || listOf(n.title, n.body, n.rawText, n.category, n.tags.joinToString(" "))
-                    .any { it.lowercase().contains(q) })
+                matchesFilter && folder.matches(n) && extra.matches(n) && Search.matches(n, idx[n.id], query)
             }.let { r -> if (f == Filter.UPCOMING) r.sortedBy { it.dueLocalDate } else r }
         }
     }
