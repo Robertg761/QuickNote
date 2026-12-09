@@ -225,12 +225,12 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
 }
 
 /** The human-readable "message" inside an API error body, e.g. "Your credit balance is too low…". */
-internal fun apiMessage(e: Exception): String? = runCatching {
+internal fun apiMessage(e: Exception): String? {
+    // A regex rather than a JSON parser, so it also works on cut-off bodies.
     val raw = e.message ?: return null
-    val start = raw.indexOf('{')
-    if (start < 0) return null
-    JSONObject(raw.substring(start)).optJSONObject("error")?.optString("message")
-}.getOrNull()?.trim()?.ifBlank { null }
+    val m = Regex(""""message"\s*:\s*"((?:[^"\\]|\\.)*)"""").find(raw) ?: return null
+    return m.groupValues[1].replace("\\n", " ").replace("\\\"", "\"").replace("\\\\", "\\").trim().ifBlank { null }
+}
 
 /** Turns an API failure into one short sentence a person can act on. Never shows raw JSON. */
 internal fun friendlyError(status: Int, apiMessage: String?, model: String): String {
