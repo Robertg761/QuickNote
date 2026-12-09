@@ -16,6 +16,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -421,10 +422,9 @@ fun AddToNoteDialog(n: Note, autoSave: Boolean, onDismiss: () -> Unit, onAdd: (S
                     value = text,
                     onValueChange = { text = it; prefix = it },
                     placeholder = { Text(if (listening) "Listening…" else "Say or type what to add…") },
-                    minLines = 3, maxLines = 8,
                     shape = MaterialTheme.shapes.medium,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 220.dp),
                 )
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(

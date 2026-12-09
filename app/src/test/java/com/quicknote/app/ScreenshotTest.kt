@@ -133,6 +133,15 @@ class ScreenshotTest {
         shot("10_add_to_idea")
     }
 
+    @Test fun reminder_dialog() {
+        launch()
+        compose.onNodeWithText("Call the dentist").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithText("Reminder").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        shot("11_reminder_dialog")
+    }
+
     @Test fun all_notes() {
         launch()
         compose.onNodeWithText("All").performClick()
