@@ -38,6 +38,8 @@ class SpeechInput(
     private var active = false
     private var silentRestarts = 0
     private var heardAnything = false
+    /** Set after a network failure: ask the engine for its on-device model and carry on. */
+    private var offline = false
     private val finishFallback = Runnable { finish() }
 
     fun isAvailable() = SpeechRecognizer.isRecognitionAvailable(context)
@@ -48,6 +50,7 @@ class SpeechInput(
         active = true
         silentRestarts = 0
         heardAnything = false
+        offline = false
         onListeningChanged(true)
         listen()
     }
@@ -115,10 +118,17 @@ class SpeechInput(
                     return
                 }
                 if (silence && heardAnything) { finish(); return }
+                // No signal: try once more with the phone's own (offline) recognizer.
+                val network = error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+                if (network && !offline) {
+                    offline = true
+                    main.post { if (keepListening && recognizer === r) listen() }
+                    return
+                }
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that. Tap the mic to try again."
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission needed."
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech recognition needs a connection."
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Voice needs a connection on this phone. Type the note, or download offline speech in Android settings."
                     else -> "Speech recognition error ($error)."
                 }
                 onError(msg)
@@ -128,6 +138,7 @@ class SpeechInput(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            if (offline) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             // Honored by some engines; the restart loop above covers the rest.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)

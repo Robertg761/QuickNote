@@ -10,6 +10,7 @@ import java.io.File
  * so a damaged file never silently turns into an empty list.
  */
 class NoteStore(context: Context) {
+    private val appContext = context.applicationContext ?: context
     private val file = File(context.filesDir, "notes.json")
     private val backup = File(context.filesDir, "notes.backup.json")
 
@@ -40,6 +41,7 @@ class NoteStore(context: Context) {
             tmp.writeText(arr.toString())
             tmp.renameTo(file)
         }
+        QuickWidget.refresh(appContext, notes) // keep the home-screen widget's "today" line current
     }
 
     /** Read-modify-write used by the reminder receiver, which runs outside the app's view model. */
