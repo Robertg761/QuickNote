@@ -45,6 +45,10 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
     var calCtx by remember { mutableStateOf(p.calendarContext) }
     var autoVoice by remember { mutableStateOf(p.autoStartVoice) }
     var autoSave by remember { mutableStateOf(p.autoSaveVoice) }
+    var autoRemind by remember { mutableStateOf(p.autoReminder) }
+    var nudge by remember { mutableStateOf(p.morningNudge) }
+    var nudgeMinutes by remember { mutableStateOf(p.morningMinutes) }
+    var pickNudgeTime by remember { mutableStateOf(false) }
     var calId by remember { mutableStateOf(p.calendarId) }
     var calendars by remember { mutableStateOf(CalendarHelper.listWritableCalendars(ctx)) }
     var hasCalPerm by remember { mutableStateOf(CalendarHelper.hasPermission(ctx)) }
@@ -58,10 +62,13 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
     fun save() {
         p.apiKey = key; p.model = model; p.autoCalendar = autoCal; p.autoFolder = autoFolder; p.calendarContext = calCtx
         p.autoStartVoice = autoVoice; p.autoSaveVoice = autoSave; p.calendarId = calId
+        p.autoReminder = autoRemind; p.morningNudge = nudge; p.morningMinutes = nudgeMinutes
+        Reminders.scheduleMorning(ctx, p)
         p.themeMode = Appearance.mode.name; p.dynamicColor = Appearance.dynamicColor
         onDone()
     }
     BackHandler { save() }
+    if (pickNudgeTime) NudgeTimeDialog(nudgeMinutes, onPick = { nudgeMinutes = it; pickNudgeTime = false }, onDismiss = { pickNudgeTime = false })
 
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().background(scheme.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
@@ -183,6 +190,28 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                 SwitchRow("Save when I tap stop", autoSave, icon = rememberVectorPainter(Icons.Default.Check), subtitle = "Voice keeps listening through pauses; tapping stop saves the note") { autoSave = it }
             }
 
+            // --- Reminders ---
+            SectionHeader("Reminders")
+            SettingsGroup {
+                SwitchRow(
+                    "Remind me automatically", autoRemind, icon = rememberVectorPainter(Icons.Default.Notifications),
+                    subtitle = "A note with a date or time gets its reminder by itself",
+                ) { autoRemind = it }
+                GroupDivider()
+                SwitchRow(
+                    "Morning nudge", nudge, icon = painterResource(R.drawable.shell_clock),
+                    subtitle = "One notification with what's due today. Silent on empty days",
+                ) { nudge = it }
+                if (nudge) {
+                    GroupDivider()
+                    val label = java.time.LocalTime.of(nudgeMinutes / 60, nudgeMinutes % 60)
+                        .format(java.time.format.DateTimeFormatter.ofPattern(if (android.text.format.DateFormat.is24HourFormat(ctx)) "HH:mm" else "h:mm a"))
+                    SettingsRow(icon = null, title = "Nudge time", subtitle = null, onClick = { pickNudgeTime = true }) {
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+                    }
+                }
+            }
+
             // --- Appearance ---
             SectionHeader("Appearance")
             SettingsGroup {
@@ -248,6 +277,24 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
             ) { Text(if (firstRun) "Get started" else "Save", style = MaterialTheme.typography.titleSmall) }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NudgeTimeDialog(minutes: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val state = rememberTimePickerState(
+        initialHour = minutes / 60, initialMinute = minutes % 60,
+        is24Hour = android.text.format.DateFormat.is24HourFormat(ctx),
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        title = { Text("Morning nudge time", style = MaterialTheme.typography.titleMedium) },
+        text = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TimePicker(state) } },
+        confirmButton = { TextButton(onClick = { onPick(state.hour * 60 + state.minute) }) { Text("Set") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

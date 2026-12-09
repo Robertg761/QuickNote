@@ -12,8 +12,8 @@ android {
         applicationId = "com.quicknote.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
         // Public repo whose GitHub Releases the in-app updater checks (see update/AppUpdater.kt).
         buildConfigField("String", "UPDATE_REPO", "\"Robertg761/QuickNote\"")
     }

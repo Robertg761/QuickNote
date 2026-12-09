@@ -18,6 +18,8 @@ class MainActivity : ComponentActivity() {
     /** Text shared into the app from another app, or a request to start voice right away. */
     val incomingText = mutableStateOf<String?>(null)
     val startVoiceRequest = mutableStateOf(0)
+    /** The note a tapped reminder was about; the home screen scrolls to it and opens it. */
+    val openNoteRequest = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +46,10 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?, firstLaunch: Boolean) {
         when {
+            intent?.getStringExtra(Reminders.EXTRA_OPEN_NOTE) != null -> {
+                openNoteRequest.value = intent.getStringExtra(Reminders.EXTRA_OPEN_NOTE)
+                intent.removeExtra(Reminders.EXTRA_OPEN_NOTE) // don't reopen it after a rotation
+            }
             intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true -> {
                 val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)

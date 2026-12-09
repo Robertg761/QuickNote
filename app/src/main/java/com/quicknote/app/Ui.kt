@@ -70,9 +70,16 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
     // Ask for calendar access once, up front, so the organizer can file events.
     val calPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     LaunchedEffect(Unit) {
-        if (!CalendarHelper.hasPermission(ctx) && vm.prefs.autoCalendar) {
-            calPerm.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+        // Reminders are set automatically now, so notifications are asked for up front too.
+        val wanted = buildList {
+            if (!CalendarHelper.hasPermission(ctx) && vm.prefs.autoCalendar) {
+                add(Manifest.permission.READ_CALENDAR); add(Manifest.permission.WRITE_CALENDAR)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 33 && !Reminders.canNotify(ctx) && (vm.prefs.autoReminder || vm.prefs.morningNudge)) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
+        if (wanted.isNotEmpty()) calPerm.launch(wanted.toTypedArray())
     }
 
     // Sonder-style updates: offer a newer GitHub release once per version, and show its sheet on request.
@@ -176,6 +183,18 @@ private fun HomeScreen(
     var newFolder by remember { mutableStateOf(false) }
     var folderActions by remember { mutableStateOf<String?>(null) }
     var manageFolders by remember { mutableStateOf(false) }
+    var showTrash by remember { mutableStateOf(false) }
+    val trash by vm.trash.collectAsStateWithLifecycle()
+
+    // A tapped reminder: show every note so the one it was about can be scrolled to and opened.
+    val openNoteId by activity.openNoteRequest
+    LaunchedEffect(openNoteId) {
+        if (openNoteId != null) {
+            filter = Filter.ALL; folderFilter = FolderFilter.All; searching = false; query = ""; extra = SearchFilters()
+            kotlinx.coroutines.delay(2500)
+            activity.openNoteRequest.value = null
+        }
+    }
     val ownFolders by vm.folderNames.collectAsStateWithLifecycle()
 
     val folders = remember(notes, ownFolders) { vm.allFolders(notes) }
@@ -228,6 +247,8 @@ private fun HomeScreen(
                 },
                 onRetry = { vm.processPending() },
                 onClearDone = { vm.clearDone() },
+                trashCount = trash.size,
+                onTrash = { showTrash = true },
                 onOrganize = { vm.organizeIdeas() },
                 onSettings = onSettings,
             )
@@ -269,6 +290,7 @@ private fun HomeScreen(
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = navBottom + 96.dp),
+                openNoteId = openNoteId,
             )
         }
 
@@ -308,6 +330,15 @@ private fun HomeScreen(
             onDelete = { vm.deleteFolder(f); folderActions = null },
         )
     }
+    if (showTrash) {
+        TrashSheet(
+            notes = trash,
+            onRestore = { vm.restore(it) },
+            onDeleteForever = { vm.deleteForever(it) },
+            onEmpty = { vm.emptyTrash(); showTrash = false },
+            onDismiss = { showTrash = false },
+        )
+    }
     if (manageFolders) ManageFoldersSheet(vm, folders, folderCounts, onDismiss = { manageFolders = false })
 }
 
@@ -341,6 +372,8 @@ private fun HomeHeader(
     onExport: () -> Unit,
     onRetry: () -> Unit,
     onClearDone: () -> Unit,
+    trashCount: Int,
+    onTrash: () -> Unit,
     onSettings: () -> Unit,
 ) {
     val collapsed = state.collapsedFraction
@@ -377,7 +410,7 @@ private fun HomeHeader(
                         IconButton(onClick = onPlanDay) {
                             Icon(painterResource(R.drawable.shell_sparkle), "Plan my day", tint = scheme.tertiary, modifier = Modifier.size(22.dp))
                         }
-                        OverflowMenu(pendingCount, onPlanDay, onOrganize, onExport, onRetry, onClearDone, onSettings)
+                        OverflowMenu(pendingCount, onPlanDay, onOrganize, onExport, onRetry, onClearDone, trashCount, onTrash, onSettings)
                     }
                 }
             }
@@ -497,6 +530,8 @@ private fun OverflowMenu(
     onExport: () -> Unit,
     onRetry: () -> Unit,
     onClearDone: () -> Unit,
+    trashCount: Int,
+    onTrash: () -> Unit,
     onSettings: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -521,6 +556,7 @@ private fun OverflowMenu(
             item("Export as Markdown", { Icon(painterResource(R.drawable.shell_export), null) }, action = onExport)
             item("Retry unprocessed", { Icon(Icons.Default.Refresh, null) }, trailing = pendingCount.takeIf { it > 0 }?.toString(), action = onRetry)
             item("Clear completed", { Icon(painterResource(R.drawable.shell_sweep), null) }, action = onClearDone)
+            item("Trash", { Icon(Icons.Default.Delete, null) }, trailing = trashCount.takeIf { it > 0 }?.toString(), action = onTrash)
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
             item("Settings", { Icon(Icons.Default.Settings, null) }, action = onSettings)
         }

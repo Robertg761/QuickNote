@@ -32,6 +32,8 @@ data class Note(
     val reminderAt: Long? = null,
     /** Claude's folder pick from the last cleanup; not saved, only used right after processing. */
     val suggestedFolder: String? = null,
+    /** When the note was moved to Trash (epoch millis), or null when it isn't in Trash. */
+    val deletedAt: Long? = null,
 ) {
     val displayTitle: String get() = title.ifBlank { rawText.lineSequence().first().take(80) }
     val displayBody: String get() = body.ifBlank { rawText }
@@ -50,7 +52,22 @@ data class Note(
         put("done", done); put("state", state.name); put("error", error ?: JSONObject.NULL)
         put("folder", folder ?: JSONObject.NULL)
         put("reminderAt", reminderAt ?: JSONObject.NULL)
+        put("deletedAt", deletedAt ?: JSONObject.NULL)
     }
+
+    val inTrash: Boolean get() = deletedAt != null
+
+    /** The moment this note is due: its date and time, or the end of its day when it has no time. */
+    val dueAtMillis: Long? get() {
+        val d = dueLocalDate ?: return null
+        val t = dueLocalTime
+        val dt = if (t != null) d.atTime(t) else d.plusDays(1).atStartOfDay()
+        return dt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+
+    /** Open, and either past its due moment or with a reminder that already went off. */
+    fun isLate(now: Long = System.currentTimeMillis()): Boolean =
+        !done && ((dueAtMillis?.let { it <= now } ?: false) || (reminderAt?.let { it <= now } ?: false))
 
     val hasUpcomingReminder: Boolean get() = reminderAt != null && reminderAt > System.currentTimeMillis()
 
@@ -77,6 +94,7 @@ data class Note(
                 error = optStr("error"),
                 folder = optStr("folder"),
                 reminderAt = if (o.isNull("reminderAt") || !o.has("reminderAt")) null else o.optLong("reminderAt"),
+                deletedAt = if (o.isNull("deletedAt") || !o.has("deletedAt")) null else o.optLong("deletedAt"),
             )
         }
     }
