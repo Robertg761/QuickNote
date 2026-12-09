@@ -32,6 +32,14 @@ data class Note(
     val reminderAt: Long? = null,
     /** Claude's folder pick from the last cleanup; not saved, only used right after processing. */
     val suggestedFolder: String? = null,
+    /** When the note was moved to Trash (epoch millis), or null when it isn't in Trash. */
+    val deletedAt: Long? = null,
+    /** When the note was ticked off (epoch millis); powers the "done today" count. */
+    val doneAt: Long? = null,
+    /** When the weekly sweep last showed this note and it was kept. */
+    val reviewedAt: Long? = null,
+    /** Ids of related notes picked by the cleanup step. Links read both ways. */
+    val links: List<String> = emptyList(),
 ) {
     val displayTitle: String get() = title.ifBlank { rawText.lineSequence().first().take(80) }
     val displayBody: String get() = body.ifBlank { rawText }
@@ -50,7 +58,25 @@ data class Note(
         put("done", done); put("state", state.name); put("error", error ?: JSONObject.NULL)
         put("folder", folder ?: JSONObject.NULL)
         put("reminderAt", reminderAt ?: JSONObject.NULL)
+        put("deletedAt", deletedAt ?: JSONObject.NULL)
+        put("doneAt", doneAt ?: JSONObject.NULL)
+        put("reviewedAt", reviewedAt ?: JSONObject.NULL)
+        put("links", JSONArray(links))
     }
+
+    val inTrash: Boolean get() = deletedAt != null
+
+    /** The moment this note is due: its date and time, or the end of its day when it has no time. */
+    val dueAtMillis: Long? get() {
+        val d = dueLocalDate ?: return null
+        val t = dueLocalTime
+        val dt = if (t != null) d.atTime(t) else d.plusDays(1).atStartOfDay()
+        return dt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+
+    /** Open, and either past its due moment or with a reminder that already went off. */
+    fun isLate(now: Long = System.currentTimeMillis()): Boolean =
+        !done && ((dueAtMillis?.let { it <= now } ?: false) || (reminderAt?.let { it <= now } ?: false))
 
     val hasUpcomingReminder: Boolean get() = reminderAt != null && reminderAt > System.currentTimeMillis()
 
@@ -58,6 +84,8 @@ data class Note(
         fun fromJson(o: JSONObject): Note {
             fun optStr(k: String) = if (o.isNull(k)) null else o.optString(k).ifBlank { null }
             val tagArr = o.optJSONArray("tags") ?: JSONArray()
+            val linkArr = o.optJSONArray("links") ?: JSONArray()
+            fun optLong(k: String) = if (o.isNull(k) || !o.has(k)) null else o.optLong(k)
             return Note(
                 id = o.getString("id"),
                 createdAt = o.optLong("createdAt"),
@@ -77,7 +105,16 @@ data class Note(
                 error = optStr("error"),
                 folder = optStr("folder"),
                 reminderAt = if (o.isNull("reminderAt") || !o.has("reminderAt")) null else o.optLong("reminderAt"),
+                deletedAt = optLong("deletedAt"),
+                doneAt = optLong("doneAt"),
+                reviewedAt = optLong("reviewedAt"),
+                links = (0 until linkArr.length()).map { linkArr.getString(it) },
             )
         }
     }
+}
+
+/** Notes with a time first (earliest first), then the ones without. */
+val byDueTime: Comparator<Note> = Comparator { a, b ->
+    compareValues(a.dueLocalTime ?: LocalTime.MAX, b.dueLocalTime ?: LocalTime.MAX)
 }

@@ -1,0 +1,8 @@
+<resources>
+    <color name="widget_surface">#FFFFFFFF</color>
+    <color name="widget_pill">#FFF1F1F6</color>
+    <color name="widget_text">#FF17171C</color>
+    <color name="widget_hint">#FF6B6B76</color>
+    <color name="widget_accent">#FF3D3A9E</color>
+    <color name="widget_accent_soft">#FFE4E3F7</color>
+</resources>

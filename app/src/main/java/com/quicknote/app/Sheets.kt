@@ -576,3 +576,69 @@ fun ManageFoldersSheet(vm: NotesViewModel, folders: List<String>, counts: Map<St
         )
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Trash: deleted notes wait here for 30 days, so deleting is never a decision to worry about.
+// ---------------------------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TrashSheet(
+    notes: List<Note>,
+    onRestore: (String) -> Unit,
+    onDeleteForever: (String) -> Unit,
+    onEmpty: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var confirmEmpty by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = scheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+            Text("Trash", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Deleted notes stay here for ${NotesViewModel.TRASH_DAYS} days, then go for good.",
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            if (notes.isEmpty()) {
+                Text(
+                    "Nothing in Trash.", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 24.dp),
+                )
+            }
+            notes.forEach { n ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(n.displayTitle, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val days = n.deletedAt?.let { ((System.currentTimeMillis() - it) / (24L * 60 * 60 * 1000)).toInt() } ?: 0
+                        val left = (NotesViewModel.TRASH_DAYS - days).coerceAtLeast(1)
+                        Text(
+                            "$left day${if (left == 1) "" else "s"} left",
+                            style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { onRestore(n.id) }) { Text("Restore") }
+                    IconButton(onClick = { onDeleteForever(n.id) }) { Icon(Icons.Default.Close, "Delete forever", tint = scheme.onSurfaceVariant) }
+                }
+            }
+            if (notes.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                TextButton(
+                    onClick = { confirmEmpty = true },
+                    colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
+                    modifier = Modifier.align(Alignment.End),
+                ) { Text("Empty Trash") }
+            }
+        }
+    }
+    if (confirmEmpty) {
+        AlertDialog(
+            onDismissRequest = { confirmEmpty = false },
+            shape = MaterialTheme.shapes.extraLarge,
+            title = { Text("Empty Trash?") },
+            text = { Text("${notes.size} note${if (notes.size == 1) "" else "s"} will be deleted for good. This can't be undone.") },
+            confirmButton = { TextButton(onClick = { confirmEmpty = false; onEmpty() }) { Text("Delete for good", color = scheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmEmpty = false }) { Text("Keep") } },
+        )
+    }
+}

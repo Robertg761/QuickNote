@@ -70,9 +70,16 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
     // Ask for calendar access once, up front, so the organizer can file events.
     val calPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     LaunchedEffect(Unit) {
-        if (!CalendarHelper.hasPermission(ctx) && vm.prefs.autoCalendar) {
-            calPerm.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+        // Reminders are set automatically now, so notifications are asked for up front too.
+        val wanted = buildList {
+            if (!CalendarHelper.hasPermission(ctx) && vm.prefs.autoCalendar) {
+                add(Manifest.permission.READ_CALENDAR); add(Manifest.permission.WRITE_CALENDAR)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 33 && !Reminders.canNotify(ctx) && (vm.prefs.autoReminder || vm.prefs.morningNudge)) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
+        if (wanted.isNotEmpty()) calPerm.launch(wanted.toTypedArray())
     }
 
     // Sonder-style updates: offer a newer GitHub release once per version, and show its sheet on request.
@@ -163,7 +170,7 @@ private fun HomeScreen(
     onSettings: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
+    var filter by rememberSaveable { mutableStateOf(Filter.NOW) }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -176,6 +183,23 @@ private fun HomeScreen(
     var newFolder by remember { mutableStateOf(false) }
     var folderActions by remember { mutableStateOf<String?>(null) }
     var manageFolders by remember { mutableStateOf(false) }
+    var showTrash by remember { mutableStateOf(false) }
+    var showSweep by remember { mutableStateOf(false) }
+    var showWeb by remember { mutableStateOf(false) }
+    val trash by vm.trash.collectAsStateWithLifecycle()
+
+    // Each view starts from its top.
+    LaunchedEffect(filter) { runCatching { listState.scrollToItem(0) } }
+
+    // A tapped reminder: show every note so the one it was about can be scrolled to and opened.
+    val openNoteId by activity.openNoteRequest
+    LaunchedEffect(openNoteId) {
+        if (openNoteId != null) {
+            filter = Filter.ALL; folderFilter = FolderFilter.All; searching = false; query = ""; extra = SearchFilters()
+            kotlinx.coroutines.delay(2500)
+            activity.openNoteRequest.value = null
+        }
+    }
     val ownFolders by vm.folderNames.collectAsStateWithLifecycle()
 
     val folders = remember(notes, ownFolders) { vm.allFolders(notes) }
@@ -197,7 +221,11 @@ private fun HomeScreen(
     val today = LocalDate.now()
     val openCount = remember(inFolder) { inFolder.count { !it.done } }
     val dueToday = remember(inFolder) { inFolder.count { !it.done && it.dueLocalDate == today } }
-    val overdue = remember(inFolder) { inFolder.count { !it.done && it.dueLocalDate?.isBefore(today) == true } }
+    val overdue = remember(inFolder) { inFolder.count { it.isLate() } }
+    val doneToday = remember(notes) { NotesViewModel.doneToday(notes) }
+    val sweepCount = remember(notes) { NotesViewModel.sweepCandidates(notes).size }
+    // How many open notes the Now view is leaving out, for its "more in All" line.
+    val hiddenInNow = if (filter == Filter.NOW) (openCount - shown.size).coerceAtLeast(0) else 0
     val pendingCount = remember(notes) { notes.count { it.state != ProcessState.PROCESSED } }
     val title = when (val f = folderFilter) {
         FolderFilter.All -> "All notes"
@@ -211,7 +239,7 @@ private fun HomeScreen(
                 state = scroll.state,
                 scrolled = listState.canScrollBackward,
                 title = title,
-                summary = summaryLine(openCount, dueToday, overdue),
+                summary = summaryLine(openCount, dueToday, overdue, doneToday),
                 onTitle = { showFolders = true },
                 searching = searching,
                 query = query,
@@ -228,6 +256,11 @@ private fun HomeScreen(
                 },
                 onRetry = { vm.processPending() },
                 onClearDone = { vm.clearDone() },
+                trashCount = trash.size,
+                onTrash = { showTrash = true },
+                sweepCount = sweepCount,
+                onSweep = { showSweep = true },
+                onWeb = { showWeb = true },
                 onOrganize = { vm.organizeIdeas() },
                 onSettings = onSettings,
             )
@@ -252,7 +285,7 @@ private fun HomeScreen(
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             NotesList(
                 notes = shown,
-                grouped = filter == Filter.ALL || filter == Filter.OPEN,
+                grouped = filter == Filter.ALL,
                 vm = vm,
                 onEdit = onEdit,
                 state = listState,
@@ -260,15 +293,21 @@ private fun HomeScreen(
                 emptyTitle = when {
                     searching && (query.isNotBlank() || !extra.isEmpty) -> "No matches"
                     notes.isEmpty() -> "Nothing here yet"
+                    filter == Filter.NOW -> "Nothing needs you right now"
                     else -> "All clear"
                 },
                 emptyBody = when {
                     searching && (query.isNotBlank() || !extra.isEmpty) -> "Try a different word, #tag or filter."
                     notes.isEmpty() -> "Say or type a thought below. QuickNote tidies it up and files it for you."
+                    filter == Filter.NOW && openCount > 0 -> "$openCount other note${if (openCount == 1) " is" else "s are"} resting in All. Capture a thought below any time."
                     else -> "Nothing in this view. Capture something new below."
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = navBottom + 96.dp),
+                openNoteId = openNoteId,
+                footer = if (filter == Filter.NOW && !searching && (hiddenInNow > 0 || sweepCount > 0)) ({
+                    NowFooter(hiddenInNow, sweepCount, onShowAll = { filter = Filter.ALL }, onSweep = { showSweep = true })
+                }) else null,
             )
         }
 
@@ -308,14 +347,54 @@ private fun HomeScreen(
             onDelete = { vm.deleteFolder(f); folderActions = null },
         )
     }
+    if (showSweep) {
+        SweepSheet(
+            candidates = remember { NotesViewModel.sweepCandidates(notes) },
+            onKeep = { vm.keepInSweep(it) },
+            onToday = { vm.reschedule(it, 0) },
+            onLetGo = { vm.delete(it) },
+            onDismiss = { showSweep = false },
+        )
+    }
+    if (showWeb) {
+        IdeaWeb(notes = notes, onOpen = { id -> showWeb = false; activity.openNoteRequest.value = id }, onDismiss = { showWeb = false })
+    }
+    if (showTrash) {
+        TrashSheet(
+            notes = trash,
+            onRestore = { vm.restore(it) },
+            onDeleteForever = { vm.deleteForever(it) },
+            onEmpty = { vm.emptyTrash(); showTrash = false },
+            onDismiss = { showTrash = false },
+        )
+    }
     if (manageFolders) ManageFoldersSheet(vm, folders, folderCounts, onDismiss = { manageFolders = false })
 }
 
-private fun summaryLine(open: Int, dueToday: Int, overdue: Int): String = buildList {
+private fun summaryLine(open: Int, dueToday: Int, overdue: Int, doneToday: Int): String = buildList {
     add(if (open == 0) "All caught up" else "$open open")
     if (dueToday > 0) add("$dueToday due today")
-    if (overdue > 0) add("$overdue overdue")
+    if (overdue > 0) add("$overdue carried over")
+    if (doneToday > 0) add("$doneToday done today")
 }.joinToString("  ·  ")
+
+/** The quiet line under the Now list: how much is resting elsewhere, and the weekly sweep. */
+@Composable
+private fun NowFooter(hidden: Int, sweep: Int, onShowAll: () -> Unit, onSweep: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (hidden > 0) {
+            TextButton(onClick = onShowAll) {
+                Text("$hidden more resting in All", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+            }
+        }
+        if (sweep > 0) {
+            TextButton(onClick = onSweep) {
+                Text("Sweep $sweep old note${if (sweep == 1) "" else "s"}", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+            }
+        }
+    }
+}
 
 /**
  * Two-part header: a pinned 56dp action row, and a large title area (date, folder name, summary)
@@ -341,6 +420,11 @@ private fun HomeHeader(
     onExport: () -> Unit,
     onRetry: () -> Unit,
     onClearDone: () -> Unit,
+    trashCount: Int,
+    onTrash: () -> Unit,
+    sweepCount: Int,
+    onSweep: () -> Unit,
+    onWeb: () -> Unit,
     onSettings: () -> Unit,
 ) {
     val collapsed = state.collapsedFraction
@@ -377,7 +461,7 @@ private fun HomeHeader(
                         IconButton(onClick = onPlanDay) {
                             Icon(painterResource(R.drawable.shell_sparkle), "Plan my day", tint = scheme.tertiary, modifier = Modifier.size(22.dp))
                         }
-                        OverflowMenu(pendingCount, onPlanDay, onOrganize, onExport, onRetry, onClearDone, onSettings)
+                        OverflowMenu(pendingCount, onPlanDay, onOrganize, onExport, onRetry, onClearDone, trashCount, onTrash, sweepCount, onSweep, onWeb, onSettings)
                     }
                 }
             }
@@ -497,6 +581,11 @@ private fun OverflowMenu(
     onExport: () -> Unit,
     onRetry: () -> Unit,
     onClearDone: () -> Unit,
+    trashCount: Int,
+    onTrash: () -> Unit,
+    sweepCount: Int,
+    onSweep: () -> Unit,
+    onWeb: () -> Unit,
     onSettings: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -516,11 +605,13 @@ private fun OverflowMenu(
                 onClick = { open = false; action() },
                 contentPadding = PaddingValues(horizontal = 16.dp),
             )
-            item("Plan my day", { Icon(painterResource(R.drawable.shell_sparkle), null, tint = MaterialTheme.colorScheme.tertiary) }, action = onPlanDay)
+            item("Idea web", { Icon(Icons.Default.Share, null) }, action = onWeb)
+            item("Sweep old notes", { Icon(Icons.Default.DateRange, null) }, trailing = sweepCount.takeIf { it > 0 }?.toString(), action = onSweep)
             item("Organize into folders", { Icon(painterResource(R.drawable.ic_folder), null, tint = MaterialTheme.colorScheme.tertiary) }, action = onOrganize)
             item("Export as Markdown", { Icon(painterResource(R.drawable.shell_export), null) }, action = onExport)
             item("Retry unprocessed", { Icon(Icons.Default.Refresh, null) }, trailing = pendingCount.takeIf { it > 0 }?.toString(), action = onRetry)
             item("Clear completed", { Icon(painterResource(R.drawable.shell_sweep), null) }, action = onClearDone)
+            item("Trash", { Icon(Icons.Default.Delete, null) }, trailing = trashCount.takeIf { it > 0 }?.toString(), action = onTrash)
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
             item("Settings", { Icon(Icons.Default.Settings, null) }, action = onSettings)
         }

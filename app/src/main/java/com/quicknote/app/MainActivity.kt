@@ -18,6 +18,8 @@ class MainActivity : ComponentActivity() {
     /** Text shared into the app from another app, or a request to start voice right away. */
     val incomingText = mutableStateOf<String?>(null)
     val startVoiceRequest = mutableStateOf(0)
+    /** The note a tapped reminder was about; the home screen scrolls to it and opens it. */
+    val openNoteRequest = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,18 +45,32 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?, firstLaunch: Boolean) {
+        val action = intent?.action
+        val openNote = intent?.getStringExtra(Reminders.EXTRA_OPEN_NOTE)
+        val subject = intent?.getStringExtra(Intent.EXTRA_SUBJECT)
+        val body = intent?.getStringExtra(Intent.EXTRA_TEXT)
+        val text = listOfNotNull(subject, body).joinToString("\n").trim()
         when {
-            intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true -> {
-                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-                incomingText.value = listOfNotNull(subject, text).joinToString("\n").ifBlank { null }
+            openNote != null -> {
+                openNoteRequest.value = openNote
+                intent?.removeExtra(Reminders.EXTRA_OPEN_NOTE) // don't reopen it after a rotation
             }
-            intent?.action == ACTION_VOICE -> startVoiceRequest.value++
+            action == Intent.ACTION_SEND && intent?.type?.startsWith("text/") == true ->
+                incomingText.value = text.ifBlank { null }
+            // "Hey Google, take a note …": the words arrive ready-made, so save them straight away.
+            action == ACTION_CREATE_NOTE -> if (text.isNotEmpty()) {
+                vm.addNote(text)
+                intent?.removeExtra(Intent.EXTRA_TEXT); intent?.removeExtra(Intent.EXTRA_SUBJECT)
+            }
+            action == ACTION_VOICE -> startVoiceRequest.value++
             firstLaunch && vm.prefs.autoStartVoice && hasMic() -> startVoiceRequest.value++
         }
     }
 
     fun hasMic() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    companion object { const val ACTION_VOICE = "com.quicknote.app.VOICE" }
+    companion object {
+        const val ACTION_VOICE = "com.quicknote.app.VOICE"
+        const val ACTION_CREATE_NOTE = "com.google.android.gms.actions.CREATE_NOTE"
+    }
 }

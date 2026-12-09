@@ -46,7 +46,7 @@ class ScreenshotTest {
         val notes = listOf(
             Note(id = "1", createdAt = now - 9_000_000, rawText = "renew passport form", title = "Renew passport",
                 body = "Fill in the renewal form and book a photo.", priority = Priority.HIGH, category = "task",
-                dueDate = d(-1), folder = "Home", state = ProcessState.PROCESSED),
+                dueDate = d(-1), folder = "Home", tags = listOf("paperwork"), state = ProcessState.PROCESSED),
             Note(id = "2", createdAt = now - 8_000_000, rawText = "call the dentist about the cleaning tomorrow morning", title = "Call the dentist",
                 body = "Ask about moving the cleaning to next week.", priority = Priority.MEDIUM, category = "task",
                 dueDate = d(0), dueTime = "10:30", folder = "Home", reminderAt = inTwoHours, state = ProcessState.PROCESSED),
@@ -55,12 +55,17 @@ class ScreenshotTest {
                 dueDate = d(0), dueTime = "16:00", calendarEventId = 42, folder = "Work", tags = listOf("team"), state = ProcessState.PROCESSED),
             Note(id = "4", createdAt = now - 6_000_000, rawText = "groceries", title = "Groceries",
                 body = "Oat milk, lemons, coffee beans, basil", priority = Priority.LOW, category = "shopping",
-                dueDate = d(1), folder = "Home", state = ProcessState.PROCESSED),
+                dueDate = d(1), folder = "Home", links = listOf("2"), state = ProcessState.PROCESSED),
             Note(id = "5", createdAt = now - 5_000_000, rawText = "app idea", title = "Widget that shows today's notes",
                 body = "Home-screen widget with the next three things due.", priority = Priority.MEDIUM, category = "idea",
                 folder = "App ideas", tags = listOf("quicknote", "android", "widget"), state = ProcessState.PROCESSED),
             Note(id = "6", createdAt = now - 4_000_000, rawText = "book", title = "Read “The Design of Everyday Things”",
-                priority = Priority.LOW, category = "note", state = ProcessState.PROCESSED),
+                priority = Priority.LOW, category = "note", tags = listOf("quicknote"), state = ProcessState.PROCESSED),
+            Note(id = "8", createdAt = now - 2_000_000, rawText = "visa", title = "Check visa rules for Japan",
+                body = "Passport must be valid six months after travel.", category = "task", folder = "Travel",
+                tags = listOf("paperwork"), links = listOf("1"), state = ProcessState.PROCESSED),
+            Note(id = "9", createdAt = now - 1_000_000, rawText = "share sheet", title = "Share sheet for the widget idea",
+                category = "idea", folder = "App ideas", tags = listOf("quicknote", "widget"), state = ProcessState.PROCESSED),
             Note(id = "7", createdAt = now - 3_000_000, rawText = "pay rent", title = "Pay rent", priority = Priority.MEDIUM,
                 category = "task", dueDate = d(-2), folder = "Home", done = true, state = ProcessState.PROCESSED),
         )
@@ -117,6 +122,22 @@ class ScreenshotTest {
         compose.onNodeWithContentDescription("Search").performClick()
         compose.mainClock.advanceTimeBy(600)
         shot("6_search")
+    }
+
+    @Test fun all_notes() {
+        launch()
+        compose.onNodeWithText("All").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        shot("8_all_notes")
+    }
+
+    @Test fun idea_web() {
+        launch()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Idea web").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        shot("9_idea_web")
     }
 
     @Test fun settings_dark() {

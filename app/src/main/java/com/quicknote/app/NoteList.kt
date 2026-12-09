@@ -72,6 +72,7 @@ import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -143,7 +144,7 @@ fun dueLabel(n: Note): String? {
 
 private enum class Section(val title: String) {
     INBOX("Just captured"),
-    OVERDUE("Overdue"),
+    OVERDUE("Carried over"),
     TODAY("Today"),
     TOMORROW("Tomorrow"),
     WEEK("This week"),
@@ -157,6 +158,8 @@ private fun sectionOf(n: Note, today: LocalDate): Section {
     if (n.done) return Section.DONE
     // Brand-new captures that Claude hasn't organized yet (re-runs of organized notes stay put).
     if (n.state != ProcessState.PROCESSED && n.title.isBlank()) return Section.INBOX
+    // Past its time today, or a reminder that went off and was never answered.
+    if (n.isLate()) return Section.OVERDUE
     val d = n.dueLocalDate
     if (d != null) {
         val days = ChronoUnit.DAYS.between(today, d)
@@ -206,6 +209,10 @@ fun NotesList(
     showFolder: Boolean = true,
     emptyTitle: String = "Nothing here yet",
     emptyBody: String = "Say or type a thought below. QuickNote tidies it up and files it for you.",
+    /** A note to scroll to and open (from a reminder notification), or null. */
+    openNoteId: String? = null,
+    /** Shown after the last note, e.g. "12 more in All". */
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val ld = LocalLayoutDirection.current
     val padding = PaddingValues(
@@ -228,9 +235,27 @@ fun NotesList(
     val today = remember(notes) { LocalDate.now() }
     val groups = remember(notes, grouped, today) { if (grouped) groupNotes(notes, today) else emptyList() }
 
+    // Bring the note a reminder was about into view.
+    LaunchedEffect(openNoteId, groups, grouped) {
+        val id = openNoteId ?: return@LaunchedEffect
+        var index = -1
+        if (!grouped) index = notes.indexOfFirst { it.id == id }
+        else {
+            var pos = 0
+            for ((section, list) in groups) {
+                pos++ // header
+                val shownHere = section != Section.DONE || doneExpanded
+                val i = list.indexOfFirst { it.id == id }
+                if (i >= 0) { if (shownHere) index = pos + i; break }
+                if (shownHere) pos += list.size
+            }
+        }
+        if (index >= 0) runCatching { state.animateScrollToItem(index) }
+    }
+
     LazyColumn(modifier = modifier.fillMaxSize(), state = state, contentPadding = padding) {
         if (!grouped) {
-            noteItems(notes, vm, onEdit, showFolder, if (intro) 0 else -1)
+            noteItems(notes, vm, onEdit, showFolder, if (intro) 0 else -1, openNoteId)
         } else {
             var start = 0
             groups.forEachIndexed { index, (section, list) ->
@@ -245,15 +270,16 @@ fun NotesList(
                         modifier = Modifier.animateItem(fadeInSpec = tween(220), placementSpec = Motion.placement, fadeOutSpec = tween(150)),
                     )
                 }
-                if (!collapsible || doneExpanded) noteItems(list, vm, onEdit, showFolder, if (intro) start else -1)
+                if (!collapsible || doneExpanded) noteItems(list, vm, onEdit, showFolder, if (intro) start else -1, openNoteId)
                 start += list.size + 1
             }
         }
+        if (footer != null) item(key = "footer", contentType = "footer") { footer() }
     }
 }
 
 /** [introStart] is the list position of the first item for the entrance stagger, or -1 for none. */
-private fun LazyListScope.noteItems(list: List<Note>, vm: NotesViewModel, onEdit: (Note) -> Unit, showFolder: Boolean, introStart: Int) {
+private fun LazyListScope.noteItems(list: List<Note>, vm: NotesViewModel, onEdit: (Note) -> Unit, showFolder: Boolean, introStart: Int, openNoteId: String? = null) {
     itemsIndexed(list, key = { _, n -> n.id }, contentType = { _, _ -> "note" }) { i, n ->
         val pos = if (introStart >= 0) introStart + i else -1
         val appear = remember { Animatable(if (pos in 0..10) 0f else 1f) }
@@ -261,7 +287,7 @@ private fun LazyListScope.noteItems(list: List<Note>, vm: NotesViewModel, onEdit
             if (appear.value < 1f) { delay(pos * 40L); appear.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow)) }
         }
         SwipeableNote(
-            n = n, vm = vm, onEdit = { onEdit(n) }, showFolder = showFolder,
+            n = n, vm = vm, onEdit = { onEdit(n) }, showFolder = showFolder, openNow = n.id == openNoteId,
             modifier = Modifier
                 .animateItem(fadeInSpec = tween(220), placementSpec = Motion.placement, fadeOutSpec = tween(150))
                 .graphicsLayer {
@@ -294,7 +320,7 @@ private fun SectionHeader(
 ) {
     val cs = MaterialTheme.colorScheme
     val accent = when (section) {
-        Section.OVERDUE -> cs.error
+        Section.OVERDUE -> cs.tertiary
         Section.TODAY -> cs.primary
         else -> cs.onSurfaceVariant
     }
@@ -383,7 +409,7 @@ private fun EmptyState(title: String, body: String, modifier: Modifier = Modifie
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder: Boolean, modifier: Modifier = Modifier) {
+private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder: Boolean, modifier: Modifier = Modifier, openNow: Boolean = false) {
     val haptics = LocalHapticFeedback.current
     var deleted by remember { mutableStateOf(false) }
     val state = rememberSwipeToDismissBoxState(
@@ -413,7 +439,7 @@ private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showF
         modifier = modifier,
         backgroundContent = { SwipeBackground(state.dismissDirection, state.targetValue, n.done, shape) },
     ) {
-        NoteItem(n, vm, onEdit, showFolder)
+        NoteItem(n, vm, onEdit, showFolder, openNow)
     }
 }
 
@@ -473,11 +499,12 @@ private fun SwipeBackground(
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder: Boolean) {
+private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder: Boolean, openNow: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var expanded by rememberSaveable(n.id) { mutableStateOf(false) }
+    LaunchedEffect(openNow) { if (openNow) expanded = true }
     val interaction = remember { MutableInteractionSource() }
 
     // Show the check animate before the note moves to its new section.
@@ -578,9 +605,25 @@ private fun RoundCheck(checked: Boolean, high: Boolean, onToggle: () -> Unit) {
     val border by animateColorAsState(
         when { checked -> cs.primary; high -> HighColor; else -> cs.outline }, tween(180), label = "checkRing")
     val pop by animateFloatAsState(if (checked) 1f else 0f, Motion.pop(), label = "checkPop")
+    // A ring ripples out when something gets ticked off: a small, instant reward.
+    val burst = remember { Animatable(1f) }
+    var seen by remember { mutableStateOf(checked) }
+    LaunchedEffect(checked) {
+        if (checked && !seen) { burst.snapTo(0f); burst.animateTo(1f, tween(520)) }
+        seen = checked
+    }
+    val burstColor = cs.primary
     Box(
         Modifier
             .size(40.dp) // touch target
+            .drawBehind {
+                val b = burst.value
+                if (b < 1f) drawCircle(
+                    color = burstColor.copy(alpha = (1f - b) * 0.55f),
+                    radius = 11.dp.toPx() + b * 9.dp.toPx(),
+                    style = Stroke(width = (2.5f * (1f - b) + 0.5f).dp.toPx()),
+                )
+            }
             .clip(CircleShape)
             .clickable(role = Role.Checkbox, onClick = onToggle)
             .semantics { contentDescription = if (checked) "Mark as not done" else "Mark as done" },
@@ -609,7 +652,8 @@ private fun RoundCheck(checked: Boolean, high: Boolean, onToggle: () -> Unit) {
 private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
     val cs = MaterialTheme.colorScheme
     val today = LocalDate.now()
-    val overdue = !done && n.dueLocalDate?.isBefore(today) == true
+    val nowMs = System.currentTimeMillis()
+    val overdue = !done && (n.dueAtMillis?.let { it <= nowMs } ?: false)
     val due = dueLabel(n)
     val muted = cs.onSurfaceVariant
     val tags = n.tags.take(2)
@@ -623,7 +667,7 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
         if (due != null) {
             val dueColor = when {
                 done -> muted
-                overdue -> cs.error
+                overdue -> cs.tertiary // carried over, not a red mark
                 n.dueLocalDate == today -> cs.primary
                 else -> muted
             }
@@ -638,8 +682,8 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
             MetaItem(
                 rememberVectorPainter(Icons.Outlined.Notifications),
                 reminderLabel(at).replaceFirstChar { it.uppercase() },
-                if (upcoming && !done) cs.tertiary else muted,
-                contentDescription = "Reminder",
+                if (done) muted else cs.tertiary,
+                contentDescription = if (upcoming || done) "Reminder" else "Missed reminder",
             )
         }
         if (showFolder) n.folder?.let { MetaItem(painterResource(R.drawable.ic_folder), it, muted) }
@@ -783,39 +827,92 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
             Spacer(Modifier.height(14.dp))
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Priority.entries.forEach { p ->
-                PriorityChip(p, selected = p == n.priority, onClick = { vm.setPriority(n.id, p) })
+        if (n.isLate()) {
+            // Carried over: one tap gives it a new day, or lets it go (it waits in Trash).
+            Text("This one slipped by. Move it to", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PillAction(painterResource(R.drawable.list_ic_schedule), "Later today", tint = cs.tertiary, onClick = { vm.reschedule(n.id, 0) })
+                PillAction(painterResource(R.drawable.list_ic_schedule), "Tomorrow", tint = cs.tertiary, onClick = { vm.reschedule(n.id, 1) })
+                PillAction(painterResource(R.drawable.list_ic_schedule), "Next week", tint = cs.tertiary, onClick = { vm.reschedule(n.id, 7) })
             }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                n.category.replaceFirstChar { it.uppercase() },
-                style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
-            )
+            Spacer(Modifier.height(14.dp))
         }
-        Spacer(Modifier.height(12.dp))
+
+        val everyNote by vm.notes.collectAsState()
+        val related = remember(everyNote, n.id) { NoteLinks(everyNote).related(n) }
+        if (related.isNotEmpty()) {
+            Text("Connected ideas", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+            related.forEach { r ->
+                Row(
+                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button, onClickLabel = "Open connected note") { (ctx as? MainActivity)?.openNoteRequest?.value = r.id }
+                        .padding(vertical = 6.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (r.done) cs.outline else cs.primary))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        r.displayTitle, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    r.folder?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1) }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        // The three things you reach for most sit right here; everything else is one tap away.
+        var more by rememberSaveable(n.id) { mutableStateOf(false) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             PillAction(rememberVectorPainter(Icons.Outlined.Edit), "Edit", onClick = onEdit)
-            PillAction(painterResource(R.drawable.ic_folder), if (n.folder == null) "Folder" else "Move", onClick = { moving = true })
             PillAction(
                 rememberVectorPainter(Icons.Outlined.Notifications), if (n.hasUpcomingReminder) "Reminder" else "Remind",
                 tint = if (n.hasUpcomingReminder) cs.tertiary else cs.onSurfaceVariant,
                 onClick = { reminding = true },
             )
-            if (n.dueLocalDate != null) {
-                if (n.calendarEventId == null) {
-                    PillAction(painterResource(R.drawable.list_ic_event_add), "Calendar", onClick = { vm.addToCalendar(n.id) })
-                } else {
-                    PillAction(painterResource(R.drawable.list_ic_event_busy), "Unschedule", onClick = { vm.removeFromCalendar(n.id) })
+            PillAction(rememberVectorPainter(Icons.Outlined.Delete), "Delete", tint = cs.error, onClick = { vm.delete(n.id) })
+            PillAction(
+                rememberVectorPainter(if (more) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown),
+                if (more) "Less" else "More", onClick = { more = !more },
+            )
+        }
+        AnimatedVisibility(
+            visible = more,
+            enter = expandVertically(Motion.size) + fadeIn(tween(200)),
+            exit = shrinkVertically(Motion.size) + fadeOut(tween(120)),
+        ) {
+            Column {
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Priority.entries.forEach { p ->
+                        PriorityChip(p, selected = p == n.priority, onClick = { vm.setPriority(n.id, p) })
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        n.category.replaceFirstChar { it.uppercase() },
+                        style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PillAction(painterResource(R.drawable.ic_folder), if (n.folder == null) "Folder" else "Move", onClick = { moving = true })
+                    if (n.dueLocalDate != null) {
+                        if (n.calendarEventId == null) {
+                            PillAction(painterResource(R.drawable.list_ic_event_add), "Calendar", onClick = { vm.addToCalendar(n.id) })
+                        } else {
+                            PillAction(painterResource(R.drawable.list_ic_event_busy), "Unschedule", onClick = { vm.removeFromCalendar(n.id) })
+                        }
+                    }
+                    PillAction(painterResource(R.drawable.list_ic_sparkle), "Re-sort", onClick = { vm.reprocess(n.id) })
+                    PillAction(rememberVectorPainter(Icons.Outlined.Share), "Share", onClick = {
+                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"; putExtra(Intent.EXTRA_TEXT, n.displayTitle + "\n\n" + n.displayBody)
+                        }, "Share note"))
+                    })
                 }
             }
-            PillAction(painterResource(R.drawable.list_ic_sparkle), "Re-sort", onClick = { vm.reprocess(n.id) })
-            PillAction(rememberVectorPainter(Icons.Outlined.Share), "Share", onClick = {
-                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, n.displayTitle + "\n\n" + n.displayBody)
-                }, "Share note"))
-            })
-            PillAction(rememberVectorPainter(Icons.Outlined.Delete), "Delete", tint = cs.error, onClick = { vm.delete(n.id) })
         }
     }
 }

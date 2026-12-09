@@ -43,6 +43,8 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             "duration_minutes" to mapOf("type" to "integer", "description" to "Expected event length in minutes if it is an event/appointment, else 0."),
             "add_to_calendar" to mapOf("type" to "boolean", "description" to "true only if this is an appointment, meeting, event, deadline or time-bound reminder that has a due_date."),
             "tags" to mapOf("type" to "array", "items" to mapOf("type" to "string"), "description" to "1-4 short lowercase topic tags."),
+            "related" to mapOf("type" to "array", "items" to mapOf("type" to "integer"),
+                "description" to "Numbers of the user's existing notes (from the numbered list) that are genuinely connected to this one: same project, idea, person or goal. At most 4. Empty when nothing is clearly connected or no list is given."),
             "folder" to str("Folder to file this note in. Use the exact name of one of the user's existing folders if it fits; otherwise invent a short, specific new folder name (1-3 words, Title Case) for the note's topic or project. Avoid vague names like Misc, Other or General."),
         )
         JsonOutputFormat.builder().schema(
@@ -96,7 +98,7 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         return response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
     }
 
-    fun organize(note: Note, upcomingEvents: String?, folders: List<String> = emptyList()): Note {
+    fun organize(note: Note, upcomingEvents: String?, folders: List<String> = emptyList(), linkCandidates: List<Note> = emptyList()): Note {
         val system = buildString {
             append("You are the organizer inside a quick-capture note app. The user dictates or types a raw thought; ")
             append("you clean it up and sort it. Voice transcripts can contain misheard words — infer the intended word from context. ")
@@ -104,6 +106,10 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             append(nowLine())
             append("\nThe user's existing folders: ")
             append(if (folders.isEmpty()) "(none yet)" else folders.joinToString(", "))
+            if (linkCandidates.isNotEmpty()) {
+                append("\n\nThe user's existing notes (for the 'related' field only; never copy their content into this note):\n")
+                linkCandidates.forEachIndexed { i, c -> append(i + 1).append(". ").append(c.displayTitle.take(80)).append("\n") }
+            }
             if (!upcomingEvents.isNullOrBlank()) {
                 append("\n\nThe user's calendar for the next 7 days (for context, e.g. to resolve 'after my dentist appointment'):\n")
                 append(upcomingEvents)
@@ -122,6 +128,9 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         val tagsArr = o.optJSONArray("tags")
         val tags = if (tagsArr == null) emptyList() else (0 until tagsArr.length()).map { tagsArr.getString(it) }
         val wantsCal = o.optBoolean("add_to_calendar") && dueDate != null
+        val relatedArr = o.optJSONArray("related")
+        val links = if (relatedArr == null) emptyList() else (0 until relatedArr.length())
+            .mapNotNull { linkCandidates.getOrNull(relatedArr.optInt(it, 0) - 1)?.id }.distinct().take(4)
         val folderRaw = cleanFolderName(o.optString("folder"))
         val suggested = folders.firstOrNull { it.equals(folderRaw, ignoreCase = true) } ?: folderRaw.ifEmpty { null }
         return note.copy(
@@ -133,6 +142,7 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
                 tags = tags, wantsCalendar = wantsCal,
                 state = ProcessState.PROCESSED, error = null,
                 suggestedFolder = suggested,
+                links = links,
             )
     }
 

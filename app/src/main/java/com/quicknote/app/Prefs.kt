@@ -48,6 +48,21 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("auto_folder", true)
         set(v) = sp.edit().putBoolean("auto_folder", v).apply()
 
+    /** Set a reminder automatically when a note has a date or time. */
+    var autoReminder: Boolean
+        get() = sp.getBoolean("auto_reminder", true)
+        set(v) = sp.edit().putBoolean("auto_reminder", v).apply()
+
+    /** One notification each morning listing what's due today. */
+    var morningNudge: Boolean
+        get() = sp.getBoolean("morning_nudge", true)
+        set(v) = sp.edit().putBoolean("morning_nudge", v).apply()
+
+    /** Minutes after midnight for the morning nudge (default 8:00 AM). */
+    var morningMinutes: Int
+        get() = sp.getInt("morning_minutes", 8 * 60)
+        set(v) = sp.edit().putInt("morning_minutes", v.coerceIn(0, 24 * 60 - 1)).apply()
+
     /** Folders the user created, in their chosen order (folders can also exist only on notes). */
     var folders: List<String>
         get() = runCatching {
