@@ -796,6 +796,10 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
     val ctx = LocalContext.current
     var moving by remember { mutableStateOf(false) }
     var reminding by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    if (adding) {
+        AddToNoteDialog(n, autoSave = vm.prefs.autoSaveVoice, onDismiss = { adding = false }, onAdd = { vm.addToNote(n.id, it); adding = false })
+    }
     if (moving) {
         val all by vm.notes.collectAsState()
         MoveToFolderDialog(
@@ -866,6 +870,7 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
         // The three things you reach for most sit right here; everything else is one tap away.
         var more by rememberSaveable(n.id) { mutableStateOf(false) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            PillAction(painterResource(R.drawable.ic_mic), "Add to this", tint = cs.primary, onClick = { adding = true })
             PillAction(rememberVectorPainter(Icons.Outlined.Edit), "Edit", onClick = onEdit)
             PillAction(
                 rememberVectorPainter(Icons.Outlined.Notifications), if (n.hasUpcomingReminder) "Reminder" else "Remind",

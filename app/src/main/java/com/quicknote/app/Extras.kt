@@ -1,6 +1,22 @@
 package com.quicknote.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.size
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -356,4 +372,90 @@ fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) 
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// "Add to this idea": say or type more about a note. Listening starts straight away; the cleanup
+// step then folds the words into the note or files them as a new note linked to it.
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+fun AddToNoteDialog(n: Note, autoSave: Boolean, onDismiss: () -> Unit, onAdd: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    var text by remember { mutableStateOf("") }
+    var prefix by remember { mutableStateOf("") }
+    var listening by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val latestAdd by rememberUpdatedState(onAdd)
+
+    val speech = remember {
+        SpeechInput(
+            ctx,
+            onPartial = { p -> text = (prefix + " " + p).trim() },
+            onSegment = { f -> prefix = (prefix + " " + f).trim(); text = prefix },
+            onSessionEnd = { if (autoSave && text.isNotBlank()) latestAdd(text.trim()) },
+            onListeningChanged = { listening = it },
+            onError = { problem = it },
+        )
+    }
+    DisposableEffect(Unit) { onDispose { speech.cancel() } }
+
+    fun hasMic() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    fun start() { prefix = text; problem = null; speech.start() }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) start() else problem = "Microphone permission is needed for voice."
+    }
+    // Tap, talk, done: listening begins as soon as the box opens.
+    LaunchedEffect(Unit) { if (speech.isAvailable() && hasMic()) start() }
+
+    AlertDialog(
+        onDismissRequest = { speech.cancel(); onDismiss() },
+        shape = MaterialTheme.shapes.extraLarge,
+        title = { Text("Add to this idea", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column {
+                Text(n.displayTitle, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it; prefix = it },
+                    placeholder = { Text(if (listening) "Listening…" else "Say or type what to add…") },
+                    minLines = 3, maxLines = 8,
+                    shape = MaterialTheme.shapes.medium,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = {
+                        when {
+                            listening -> speech.stop()
+                            !speech.isAvailable() -> problem = "No speech recognizer on this device."
+                            hasMic() -> start()
+                            else -> micPerm.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    shape = CircleShape,
+                ) {
+                    Icon(painterResource(if (listening) R.drawable.ic_stop else R.drawable.ic_mic), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (listening) (if (autoSave) "Stop and add" else "Stop") else "Speak")
+                }
+                problem?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.error)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "QuickNote works it into this note, or saves it as a new note linked to this one.",
+                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(enabled = text.isNotBlank(), onClick = { speech.cancel(); onAdd(text.trim()) }, shape = CircleShape) { Text("Add") }
+        },
+        dismissButton = { TextButton(onClick = { speech.cancel(); onDismiss() }) { Text("Cancel") } },
+    )
 }

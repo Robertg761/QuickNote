@@ -222,6 +222,66 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * "Add to this idea": more words for an existing note. Claude folds them into the note, or, when
+     * they are really a separate thought, they become a new note linked to it. If Claude can't be
+     * reached the words are still kept, appended to the note exactly as given.
+     */
+    fun addToNote(id: String, addition: String) {
+        val extra = addition.trim()
+        if (extra.isEmpty()) return
+        viewModelScope.launch {
+            val original = get(id) ?: return@launch
+            fun asWritten(n: Note) = n.copy(
+                title = n.displayTitle, body = (n.displayBody.trim() + "\n" + extra).trim(),
+                rawText = (n.rawText.trim() + "\n" + extra).trim(), state = ProcessState.PROCESSED, error = null,
+            )
+            val key = prefs.apiKey
+            if (key.isBlank()) {
+                mutate { list -> list.map { if (it.id == id) asWritten(it) else it } }
+                _message.value = "Added as written. Add your Claude API key in Settings for tidy merging."
+                return@launch
+            }
+            synchronized(inFlight) { if (!inFlight.add(id)) return@launch }
+            var childId: String? = null
+            try {
+                // Shows the note as "organizing" while Claude decides.
+                mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.PENDING, error = null) else it } }
+                val r = withContext(Dispatchers.IO) { ClaudeOrganizer(key, prefs.model).addTo(original, extra) }
+                if (r.separate || r.body.isBlank()) {
+                    val child = Note(rawText = extra, links = listOf(id), folder = original.folder)
+                    childId = child.id
+                    mutate { list -> listOf(child) + list.map { if (it.id == id) it.copy(state = ProcessState.PROCESSED, error = null) else it } }
+                    _message.value = "Saved as a new note linked to “${original.displayTitle.take(40)}”"
+                } else {
+                    mutate { list ->
+                        list.map { n ->
+                            if (n.id != id) n else {
+                                val merged = n.copy(
+                                    title = r.title.ifBlank { n.displayTitle }, body = r.body,
+                                    rawText = (n.rawText.trim() + "\n" + extra).trim(),
+                                    dueDate = r.dueDate ?: n.dueDate, dueTime = r.dueTime ?: n.dueTime,
+                                    state = ProcessState.PROCESSED, error = null,
+                                )
+                                // A new date from the addition moves the reminder with it.
+                                val dateChanged = merged.dueDate != n.dueDate || merged.dueTime != n.dueTime
+                                if (dateChanged && prefs.autoReminder && !n.done) merged.copy(reminderAt = autoReminderAt(merged) ?: n.reminderAt) else merged
+                            }
+                        }
+                    }
+                    get(id)?.let { if (it.hasUpcomingReminder) Reminders.schedule(ctx, it) }
+                    _message.value = "Added to “${original.displayTitle.take(40)}”"
+                }
+            } catch (e: Exception) {
+                mutate { list -> list.map { if (it.id == id) asWritten(it) else it } }
+                _message.value = "Added as written. " + (e.message ?: "Claude couldn't be reached.")
+            } finally {
+                synchronized(inFlight) { inFlight.remove(id) }
+            }
+            childId?.let { process(it) }
+        }
+    }
+
     /** Retry everything that hasn't been organized yet (e.g. captured offline or before the key was set). */
     fun processPending() {
         viewModelScope.launch {

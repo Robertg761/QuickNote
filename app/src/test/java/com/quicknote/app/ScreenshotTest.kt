@@ -124,6 +124,15 @@ class ScreenshotTest {
         shot("6_search")
     }
 
+    @Test fun add_to_idea() {
+        launch()
+        compose.onNodeWithText("Call the dentist").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithText("Add to this").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        shot("10_add_to_idea")
+    }
+
     @Test fun all_notes() {
         launch()
         compose.onNodeWithText("All").performClick()
