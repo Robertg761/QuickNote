@@ -34,6 +34,12 @@ data class Note(
     val suggestedFolder: String? = null,
     /** When the note was moved to Trash (epoch millis), or null when it isn't in Trash. */
     val deletedAt: Long? = null,
+    /** When the note was ticked off (epoch millis); powers the "done today" count. */
+    val doneAt: Long? = null,
+    /** When the weekly sweep last showed this note and it was kept. */
+    val reviewedAt: Long? = null,
+    /** Ids of related notes picked by the cleanup step. Links read both ways. */
+    val links: List<String> = emptyList(),
 ) {
     val displayTitle: String get() = title.ifBlank { rawText.lineSequence().first().take(80) }
     val displayBody: String get() = body.ifBlank { rawText }
@@ -53,6 +59,9 @@ data class Note(
         put("folder", folder ?: JSONObject.NULL)
         put("reminderAt", reminderAt ?: JSONObject.NULL)
         put("deletedAt", deletedAt ?: JSONObject.NULL)
+        put("doneAt", doneAt ?: JSONObject.NULL)
+        put("reviewedAt", reviewedAt ?: JSONObject.NULL)
+        put("links", JSONArray(links))
     }
 
     val inTrash: Boolean get() = deletedAt != null
@@ -75,6 +84,8 @@ data class Note(
         fun fromJson(o: JSONObject): Note {
             fun optStr(k: String) = if (o.isNull(k)) null else o.optString(k).ifBlank { null }
             val tagArr = o.optJSONArray("tags") ?: JSONArray()
+            val linkArr = o.optJSONArray("links") ?: JSONArray()
+            fun optLong(k: String) = if (o.isNull(k) || !o.has(k)) null else o.optLong(k)
             return Note(
                 id = o.getString("id"),
                 createdAt = o.optLong("createdAt"),
@@ -94,7 +105,10 @@ data class Note(
                 error = optStr("error"),
                 folder = optStr("folder"),
                 reminderAt = if (o.isNull("reminderAt") || !o.has("reminderAt")) null else o.optLong("reminderAt"),
-                deletedAt = if (o.isNull("deletedAt") || !o.has("deletedAt")) null else o.optLong("deletedAt"),
+                deletedAt = optLong("deletedAt"),
+                doneAt = optLong("doneAt"),
+                reviewedAt = optLong("reviewedAt"),
+                links = (0 until linkArr.length()).map { linkArr.getString(it) },
             )
         }
     }

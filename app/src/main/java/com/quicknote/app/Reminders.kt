@@ -162,7 +162,7 @@ object Reminders {
                 return // nothing changed on disk
             }
             ACTION_DONE -> {
-                store.update { list -> list.map { if (it.id == noteId) it.copy(done = true) else it } }
+                store.update { list -> list.map { if (it.id == noteId) it.copy(done = true, doneAt = now) else it } }
                 cancel(ctx, noteId)
             }
             ACTION_SNOOZE -> snooze(ctx, store, noteId, now + SNOOZE_MS)

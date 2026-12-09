@@ -63,4 +63,41 @@ class RemindersLogicTest {
         assertEquals("1 waiting from before", s.second[2])
         assertNull(Reminders.morningSummary(listOf(note(null), note("2026-03-11")), today))
     }
+
+    @Test fun nowListIsShortAndPutsTodayFirst() {
+        val t = ms(now)
+        val today = now.toLocalDate()
+        fun n(title: String, date: String? = null, time: String? = null, p: Priority = Priority.MEDIUM) =
+            Note(rawText = title, title = title, dueDate = date, dueTime = time, priority = p, state = ProcessState.PROCESSED)
+        val list = listOf(
+            n("idea"), n("late", "2026-03-08"), n("high", p = Priority.HIGH), n("recap", "2026-03-10", "16:00"),
+            n("someday", "2026-03-20"), n("untimed today", "2026-03-10"), Note(rawText = "just said"),
+        )
+        val picked = NotesViewModel.pickNow(list, t, today).map { it.displayTitle }
+        assertEquals(listOf("just said", "recap", "untimed today", "late"), picked)
+    }
+
+    @Test fun sweepFindsOldUndatedNotesOnly() {
+        val t = ms(now)
+        val day = 24L * 60 * 60 * 1000
+        val old = Note(rawText = "old", createdAt = t - 20 * day)
+        val kept = Note(rawText = "kept", createdAt = t - 40 * day, reviewedAt = t - 2 * day)
+        val dated = Note(rawText = "dated", createdAt = t - 40 * day, dueDate = "2026-04-01")
+        val fresh = Note(rawText = "fresh", createdAt = t - 3 * day)
+        assertEquals(listOf("old"), NotesViewModel.sweepCandidates(listOf(old, kept, dated, fresh), t).map { it.rawText })
+    }
+
+    @Test fun notesLinkBySharedTagsAndWords() {
+        fun n(id: String, title: String, tags: List<String> = emptyList(), links: List<String> = emptyList()) =
+            Note(id = id, rawText = title, title = title, tags = tags, links = links, state = ProcessState.PROCESSED)
+        val a = n("a", "Garden shed roof repair quote", listOf("house"))
+        val b = n("b", "Buy timber for the garden shed roof")
+        val c = n("c", "Dentist appointment")
+        val d = n("d", "Paint the fence", listOf("house"))
+        val e = n("e", "Birthday gift for Sam", links = listOf("c"))
+        val links = NoteLinks(listOf(a, b, c, d, e))
+        assertEquals(setOf("b", "d"), links.related(a).map { it.id }.toSet())
+        assertEquals(listOf("e"), links.related(c).map { it.id }) // picked links read both ways
+        assertEquals(3, links.edges().size)
+    }
 }

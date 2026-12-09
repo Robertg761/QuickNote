@@ -144,7 +144,7 @@ fun dueLabel(n: Note): String? {
 
 private enum class Section(val title: String) {
     INBOX("Just captured"),
-    OVERDUE("Overdue"),
+    OVERDUE("Carried over"),
     TODAY("Today"),
     TOMORROW("Tomorrow"),
     WEEK("This week"),
@@ -211,6 +211,8 @@ fun NotesList(
     emptyBody: String = "Say or type a thought below. QuickNote tidies it up and files it for you.",
     /** A note to scroll to and open (from a reminder notification), or null. */
     openNoteId: String? = null,
+    /** Shown after the last note, e.g. "12 more in All". */
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val ld = LocalLayoutDirection.current
     val padding = PaddingValues(
@@ -272,6 +274,7 @@ fun NotesList(
                 start += list.size + 1
             }
         }
+        if (footer != null) item(key = "footer", contentType = "footer") { footer() }
     }
 }
 
@@ -317,7 +320,7 @@ private fun SectionHeader(
 ) {
     val cs = MaterialTheme.colorScheme
     val accent = when (section) {
-        Section.OVERDUE -> cs.error
+        Section.OVERDUE -> cs.tertiary
         Section.TODAY -> cs.primary
         else -> cs.onSurfaceVariant
     }
@@ -602,9 +605,25 @@ private fun RoundCheck(checked: Boolean, high: Boolean, onToggle: () -> Unit) {
     val border by animateColorAsState(
         when { checked -> cs.primary; high -> HighColor; else -> cs.outline }, tween(180), label = "checkRing")
     val pop by animateFloatAsState(if (checked) 1f else 0f, Motion.pop(), label = "checkPop")
+    // A ring ripples out when something gets ticked off: a small, instant reward.
+    val burst = remember { Animatable(1f) }
+    var seen by remember { mutableStateOf(checked) }
+    LaunchedEffect(checked) {
+        if (checked && !seen) { burst.snapTo(0f); burst.animateTo(1f, tween(520)) }
+        seen = checked
+    }
+    val burstColor = cs.primary
     Box(
         Modifier
             .size(40.dp) // touch target
+            .drawBehind {
+                val b = burst.value
+                if (b < 1f) drawCircle(
+                    color = burstColor.copy(alpha = (1f - b) * 0.55f),
+                    radius = 11.dp.toPx() + b * 9.dp.toPx(),
+                    style = Stroke(width = (2.5f * (1f - b) + 0.5f).dp.toPx()),
+                )
+            }
             .clip(CircleShape)
             .clickable(role = Role.Checkbox, onClick = onToggle)
             .semantics { contentDescription = if (checked) "Mark as not done" else "Mark as done" },
@@ -648,7 +667,7 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
         if (due != null) {
             val dueColor = when {
                 done -> muted
-                overdue -> cs.error
+                overdue -> cs.tertiary // carried over, not a red mark
                 n.dueLocalDate == today -> cs.primary
                 else -> muted
             }
@@ -663,7 +682,7 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
             MetaItem(
                 rememberVectorPainter(Icons.Outlined.Notifications),
                 reminderLabel(at).replaceFirstChar { it.uppercase() },
-                when { done -> muted; upcoming -> cs.tertiary; else -> cs.error },
+                if (done) muted else cs.tertiary,
                 contentDescription = if (upcoming || done) "Reminder" else "Missed reminder",
             )
         }
@@ -806,6 +825,42 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(14.dp))
+        }
+
+        if (n.isLate()) {
+            // Carried over: one tap gives it a new day, or lets it go (it waits in Trash).
+            Text("This one slipped by. Move it to", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PillAction(painterResource(R.drawable.list_ic_schedule), "Later today", tint = cs.tertiary, onClick = { vm.reschedule(n.id, 0) })
+                PillAction(painterResource(R.drawable.list_ic_schedule), "Tomorrow", tint = cs.tertiary, onClick = { vm.reschedule(n.id, 1) })
+                PillAction(painterResource(R.drawable.list_ic_schedule), "Next week", tint = cs.tertiary, onClick = { vm.reschedule(n.id, 7) })
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+
+        val everyNote by vm.notes.collectAsState()
+        val related = remember(everyNote, n.id) { NoteLinks(everyNote).related(n) }
+        if (related.isNotEmpty()) {
+            Text("Connected ideas", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+            related.forEach { r ->
+                Row(
+                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button, onClickLabel = "Open connected note") { (ctx as? MainActivity)?.openNoteRequest?.value = r.id }
+                        .padding(vertical = 6.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (r.done) cs.outline else cs.primary))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        r.displayTitle, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    r.folder?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1) }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
         }
 
         // The three things you reach for most sit right here; everything else is one tap away.

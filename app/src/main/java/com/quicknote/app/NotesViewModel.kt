@@ -17,7 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-enum class Filter(val label: String) { ALL("All"), HIGH("High"), UPCOMING("Upcoming"), OPEN("Open"), DONE("Done") }
+enum class Filter(val label: String) { NOW("Now"), ALL("All"), UPCOMING("Upcoming"), DONE("Done") }
 
 /** The AI's proposed filing: folder -> note ids. [newFolders] are folders that don't exist yet. */
 data class OrganizePlan(
@@ -251,7 +251,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                     val today = LocalDate.now()
                     CalendarHelper.describe(CalendarHelper.eventsBetween(ctx, today, today.plusDays(7)))
                 } else null
-                ClaudeOrganizer(key, prefs.model).organize(note, events, allFolders(active))
+                ClaudeOrganizer(key, prefs.model).organize(note, events, allFolders(active), NoteLinks(active).candidates(note))
             }
             var final = organized
             if (prefs.autoCalendar && organized.wantsCalendar && organized.calendarEventId == null) {
@@ -302,8 +302,38 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleDone(id: String) = viewModelScope.launch {
-        mutate { list -> list.map { if (it.id == id) it.copy(done = !it.done) else it } }
-        get(id)?.let { Reminders.schedule(ctx, it) } // cancels when done, re-arms when reopened
+        val now = System.currentTimeMillis()
+        val hadNow = pickNow(active).isNotEmpty()
+        mutate { list -> list.map { if (it.id == id) it.copy(done = !it.done, doneAt = if (it.done) null else now) else it } }
+        val n = get(id) ?: return@launch
+        Reminders.schedule(ctx, n) // cancels when done, re-arms when reopened
+        // A small pat on the back when the last thing on the Now list is finished.
+        if (n.done && hadNow && pickNow(active).isEmpty()) _message.value = "That's everything for now. Nice work."
+    }
+
+    /** Gives a note a fresh date ([days] from today, same time of day) and a matching reminder. */
+    fun reschedule(id: String, days: Long) = viewModelScope.launch {
+        val date = LocalDate.now().plusDays(days)
+        mutate { list ->
+            list.map { n ->
+                if (n.id != id) n else {
+                    // A time that has already gone by today is dropped rather than kept as "late" again.
+                    val keepTime = n.dueLocalTime?.let { days > 0 || it.isAfter(java.time.LocalTime.now()) } ?: false
+                    val moved = n.copy(dueDate = date.toString(), dueTime = if (keepTime) n.dueTime else null, reviewedAt = System.currentTimeMillis())
+                    moved.copy(reminderAt = if (prefs.autoReminder) autoReminderAt(moved) else null)
+                }
+            }
+        }
+        get(id)?.let { n ->
+            Reminders.schedule(ctx, n)
+            _message.value = "Moved to " + (dueLabel(n)?.replaceFirstChar { it.lowercase() } ?: "a new day")
+        }
+    }
+
+    /** Weekly sweep: keep an old note as it is and don't ask about it again for a while. */
+    fun keepInSweep(id: String) = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        mutate { list -> list.map { if (it.id == id) it.copy(reviewedAt = now) else it } }
     }
 
     fun update(edited: Note) = viewModelScope.launch {
@@ -431,6 +461,37 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val TRASH_DAYS = 30
+        private const val DAY_MS = 24L * 60 * 60 * 1000
+        const val SWEEP_AFTER_DAYS = 14
+        const val NOW_MAX = 3
+
+        /**
+         * The Now list: just-captured notes, then at most [NOW_MAX] things that matter right now.
+         * Today's items come first (earliest time first), then things carried over, then high priority.
+         */
+        fun pickNow(list: List<Note>, nowMs: Long = System.currentTimeMillis(), today: LocalDate = LocalDate.now()): List<Note> {
+            val open = list.filter { !it.done && !it.inTrash }
+            val fresh = open.filter { it.state != ProcessState.PROCESSED && it.title.isBlank() }
+            val rest = open.filter { n -> fresh.none { it.id == n.id } }
+            val dueToday = rest.filter { it.dueLocalDate == today && !it.isLate(nowMs) }.sortedWith(byDueTime.thenBy { it.priority.ordinal })
+            val late = rest.filter { it.isLate(nowMs) }.sortedByDescending { it.dueAtMillis ?: it.reminderAt ?: 0L }
+            val high = rest.filter { it.dueLocalDate == null && it.priority == Priority.HIGH && !it.isLate(nowMs) }
+            return fresh + (dueToday + late + high).take(NOW_MAX)
+        }
+
+        /** Open notes with no date that have sat untouched for two weeks: the weekly sweep's pile. */
+        fun sweepCandidates(list: List<Note>, nowMs: Long = System.currentTimeMillis()): List<Note> {
+            val cutoff = nowMs - SWEEP_AFTER_DAYS * DAY_MS
+            return list.filter { n ->
+                !n.done && !n.inTrash && n.dueDate == null && (n.reminderAt?.let { it <= nowMs } ?: true) &&
+                    maxOf(n.createdAt, n.reviewedAt ?: 0L) < cutoff
+            }.sortedBy { it.createdAt }
+        }
+
+        fun doneToday(list: List<Note>, today: LocalDate = LocalDate.now()): Int {
+            val start = today.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            return list.count { n -> n.done && !n.inTrash && (n.doneAt?.let { it >= start } ?: false) }
+        }
 
         /**
          * When to remind about a note that has a date: at its time (15 minutes early for events),
@@ -472,14 +533,13 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val idx = if (query.isBlank()) emptyMap() else index ?: Search.index(list)
             return sorted(list).filter { n ->
                 val matchesFilter = when (f) {
+                    Filter.NOW -> !n.done
                     Filter.ALL -> true
-                    Filter.HIGH -> n.priority == Priority.HIGH && !n.done
                     Filter.UPCOMING -> !n.done && n.dueLocalDate != null && !n.dueLocalDate!!.isAfter(today.plusDays(14))
-                    Filter.OPEN -> !n.done
                     Filter.DONE -> n.done
                 }
                 matchesFilter && folder.matches(n) && extra.matches(n) && Search.matches(n, idx[n.id], query)
-            }.let { r -> if (f == Filter.UPCOMING) r.sortedBy { it.dueLocalDate } else r }
+            }.let { r -> when (f) { Filter.UPCOMING -> r.sortedBy { it.dueLocalDate }; Filter.NOW -> pickNow(r); else -> r } }
         }
     }
 }
