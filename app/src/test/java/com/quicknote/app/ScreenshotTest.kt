@@ -126,15 +126,25 @@ class ScreenshotTest {
         shot("6_search")
     }
 
+    /**
+     * A text field inside a dialog keeps Compose busy under Robolectric (the same happens with the
+     * long-standing new-folder dialog), so these two step the clock by hand instead of waiting for idle.
+     */
+    private fun shotWithoutIdle(name: String) {
+        compose.mainClock.advanceTimeBy(800)
+        captureScreenRoboImage("screenshots/$name.png")
+    }
+
     @Test fun add_to_idea() {
         // No microphone here, so the box opens ready for typing instead of listening.
         org.robolectric.Shadows.shadowOf(ctx as android.app.Application).denyPermissions(android.Manifest.permission.RECORD_AUDIO)
         launch()
         compose.onNodeWithText("Call the dentist").performClick()
         compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
         compose.onNodeWithText("Add to this").performClick()
-        compose.mainClock.advanceTimeBy(800)
-        shot("10_add_to_idea")
+        shotWithoutIdle("10_add_to_idea")
     }
 
     @Test fun reminder_dialog() {
@@ -150,7 +160,7 @@ class ScreenshotTest {
         launch()
         compose.onNodeWithContentDescription("More").performClick()
         compose.mainClock.advanceTimeBy(600)
-        shot("12_menu")
+        shot("13_menu")
     }
 
     @Test fun folder_colours() {
@@ -159,7 +169,7 @@ class ScreenshotTest {
         compose.mainClock.advanceTimeBy(1000)
         compose.onNodeWithContentDescription("Folder options for Home").performClick()
         compose.mainClock.advanceTimeBy(800)
-        shot("13_folder_colours")
+        shot("14_folder_colours")
     }
 
     @Test fun pin_note() {
@@ -168,7 +178,17 @@ class ScreenshotTest {
         compose.mainClock.advanceTimeBy(800)
         compose.onNodeWithText("More").performClick()
         compose.mainClock.advanceTimeBy(600)
-        shot("14_note_more")
+        shot("15_note_more")
+    }
+
+    @Test fun new_folder_dialog() {
+        launch()
+        compose.onAllNodesWithText("All notes")[1].performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("New folder").performClick()
+        shotWithoutIdle("12_new_folder_dialog")
     }
 
     @Test fun all_notes() {
