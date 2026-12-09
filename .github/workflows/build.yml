@@ -2,7 +2,11 @@ name: Build APK
 
 on:
   push:
+    branches-ignore: [ci-builds]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -22,3 +26,15 @@ jobs:
           name: quicknote-unsigned
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+      # The unsigned APK is also published to the ci-builds branch (one commit, replaced each
+      # time) so it can be fetched with plain git and signed with the project's key.
+      - name: Publish unsigned APK to ci-builds branch
+        run: |
+          mkdir -p /tmp/out && cp app/build/outputs/apk/release/*.apk /tmp/out/quicknote-unsigned.apk
+          cd /tmp/out
+          echo "${GITHUB_SHA} ${GITHUB_REF_NAME}" > SOURCE.txt
+          git init -q -b ci-builds
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A && git commit -qm "Unsigned APK for ${GITHUB_REF_NAME} @ ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" ci-builds
