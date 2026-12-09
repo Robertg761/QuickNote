@@ -26,6 +26,12 @@ data class Note(
     val done: Boolean = false,
     val state: ProcessState = ProcessState.PENDING,
     val error: String? = null,
+    /** Folder name, or null when the note isn't filed. */
+    val folder: String? = null,
+    /** When to send a reminder notification (epoch millis), or null for none. */
+    val reminderAt: Long? = null,
+    /** Claude's folder pick from the last cleanup; not saved, only used right after processing. */
+    val suggestedFolder: String? = null,
 ) {
     val displayTitle: String get() = title.ifBlank { rawText.lineSequence().first().take(80) }
     val displayBody: String get() = body.ifBlank { rawText }
@@ -42,7 +48,11 @@ data class Note(
         put("tags", JSONArray(tags)); put("wantsCalendar", wantsCalendar)
         put("calendarEventId", calendarEventId ?: JSONObject.NULL)
         put("done", done); put("state", state.name); put("error", error ?: JSONObject.NULL)
+        put("folder", folder ?: JSONObject.NULL)
+        put("reminderAt", reminderAt ?: JSONObject.NULL)
     }
+
+    val hasUpcomingReminder: Boolean get() = reminderAt != null && reminderAt > System.currentTimeMillis()
 
     companion object {
         fun fromJson(o: JSONObject): Note {
@@ -65,6 +75,8 @@ data class Note(
                 done = o.optBoolean("done"),
                 state = runCatching { ProcessState.valueOf(o.optString("state")) }.getOrDefault(ProcessState.PENDING),
                 error = optStr("error"),
+                folder = optStr("folder"),
+                reminderAt = if (o.isNull("reminderAt") || !o.has("reminderAt")) null else o.optLong("reminderAt"),
             )
         }
     }

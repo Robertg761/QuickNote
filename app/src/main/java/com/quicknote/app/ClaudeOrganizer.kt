@@ -43,6 +43,7 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             "duration_minutes" to mapOf("type" to "integer", "description" to "Expected event length in minutes if it is an event/appointment, else 0."),
             "add_to_calendar" to mapOf("type" to "boolean", "description" to "true only if this is an appointment, meeting, event, deadline or time-bound reminder that has a due_date."),
             "tags" to mapOf("type" to "array", "items" to mapOf("type" to "string"), "description" to "1-4 short lowercase topic tags."),
+            "folder" to str("Folder to file this note in. Use the exact name of one of the user's existing folders if it fits; otherwise invent a short, specific new folder name (1-3 words, Title Case) for the note's topic or project. Avoid vague names like Misc, Other or General."),
         )
         JsonOutputFormat.builder().schema(
             JsonOutputFormat.Schema.builder()
@@ -77,12 +78,14 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         return response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
     }
 
-    fun organize(note: Note, upcomingEvents: String?): Note {
+    fun organize(note: Note, upcomingEvents: String?, folders: List<String> = emptyList()): Note {
         val system = buildString {
             append("You are the organizer inside a quick-capture note app. The user dictates or types a raw thought; ")
             append("you clean it up and sort it. Voice transcripts can contain misheard words — infer the intended word from context. ")
             append("Write in the user's voice (first person if they used it). Keep it concise.\n")
             append(nowLine())
+            append("\nThe user's existing folders: ")
+            append(if (folders.isEmpty()) "(none yet)" else folders.joinToString(", "))
             if (!upcomingEvents.isNullOrBlank()) {
                 append("\n\nThe user's calendar for the next 7 days (for context, e.g. to resolve 'after my dentist appointment'):\n")
                 append(upcomingEvents)
@@ -102,6 +105,8 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         val tagsArr = o.optJSONArray("tags")
         val tags = if (tagsArr == null) emptyList() else (0 until tagsArr.length()).map { tagsArr.getString(it) }
         val wantsCal = o.optBoolean("add_to_calendar") && dueDate != null
+        val folderRaw = cleanFolderName(o.optString("folder"))
+        val suggested = folders.firstOrNull { it.equals(folderRaw, ignoreCase = true) } ?: folderRaw.ifEmpty { null }
         return note.copy(
                 title = o.optString("title"),
                 body = o.optString("body"),
@@ -110,6 +115,7 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
                 dueDate = dueDate, dueTime = dueTime, durationMinutes = duration,
                 tags = tags, wantsCalendar = wantsCal,
                 state = ProcessState.PROCESSED, error = null,
+                suggestedFolder = suggested,
             )
     }
 
@@ -132,5 +138,73 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             .addUserMessage("Today's calendar:\n$todayEvents\n\nOpen notes and tasks:\n$notesText")
             .build()
         return call(params).trim()
+    }
+    /**
+     * The one "organize" AI feature: groups notes into folders, reusing existing folders where they
+     * fit and inventing new ones where they don't. Returns folder name -> note ids. Nothing is
+     * changed here; the caller shows the plan and applies it only if the user agrees.
+     */
+    fun organizeFolders(notes: List<Note>, existingFolders: List<String>): Map<String, List<String>> {
+        val schema = JsonOutputFormat.builder().schema(
+            JsonOutputFormat.Schema.builder()
+                .putAdditionalProperty("type", JsonValue.from("object"))
+                .putAdditionalProperty("properties", JsonValue.from(mapOf(
+                    "folders" to mapOf(
+                        "type" to "array",
+                        "items" to mapOf(
+                            "type" to "object",
+                            "properties" to mapOf(
+                                "name" to mapOf("type" to "string", "description" to "Folder name: 1-3 words, Title Case. Reuse an existing folder's exact name when it fits."),
+                                "notes" to mapOf("type" to "array", "items" to mapOf("type" to "integer"), "description" to "Numbers of the notes that belong in this folder."),
+                            ),
+                            "required" to listOf("name", "notes"),
+                            "additionalProperties" to false,
+                        ),
+                    ),
+                )))
+                .putAdditionalProperty("required", JsonValue.from(listOf("folders")))
+                .putAdditionalProperty("additionalProperties", JsonValue.from(false))
+                .build()
+        ).build()
+
+        val list = notes.take(150)
+        val listing = list.mapIndexed { i, n ->
+            val body = n.displayBody.replace(Regex("\\s+"), " ").take(220)
+            val tags = if (n.tags.isEmpty()) "" else " [tags: ${n.tags.joinToString(", ")}]"
+            "${i + 1}. ${n.displayTitle} — $body (${n.category})$tags"
+        }.joinToString("\n")
+        val existing = if (existingFolders.isEmpty()) "(none yet)" else existingFolders.joinToString(", ")
+
+        val params = MessageCreateParams.builder()
+            .model(model)
+            .maxTokens(8000L)
+            .system(
+                "You organize a person's notes and ideas into folders, like a tidy filing system. " +
+                    "Group notes by topic or project. Reuse an existing folder (exact same name) whenever a note fits it; " +
+                    "otherwise create a new, short, specific folder name. Avoid vague names like 'Misc', 'Other' or 'General' " +
+                    "unless nothing else fits. Prefer a handful of meaningful folders over one folder per note, " +
+                    "but don't force unrelated notes together. Put every note number in exactly one folder."
+            )
+            .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).format(schema).build())
+            .addUserMessage("Existing folders: $existing\n\nNotes:\n$listing")
+            .build()
+
+        val o = JSONObject(call(params))
+        val arr = o.optJSONArray("folders") ?: throw OrganizerException("Claude didn't return any folders.")
+        val result = linkedMapOf<String, MutableList<String>>()
+        val used = mutableSetOf<Int>()
+        for (i in 0 until arr.length()) {
+            val f = arr.getJSONObject(i)
+            val raw = cleanFolderName(f.optString("name"))
+            if (raw.isEmpty()) continue
+            // Snap to an existing folder's spelling if Claude changed the case.
+            val name = existingFolders.firstOrNull { it.equals(raw, ignoreCase = true) } ?: raw
+            val nums = f.optJSONArray("notes") ?: continue
+            for (j in 0 until nums.length()) {
+                val k = nums.optInt(j, -1) - 1
+                if (k in list.indices && used.add(k)) result.getOrPut(name) { mutableListOf() }.add(list[k].id)
+            }
+        }
+        return result.filterValues { it.isNotEmpty() }
     }
 }

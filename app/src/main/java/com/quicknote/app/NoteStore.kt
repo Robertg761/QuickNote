@@ -8,21 +8,30 @@ import java.io.File
 class NoteStore(context: Context) {
     private val file = File(context.filesDir, "notes.json")
 
-    @Synchronized
-    fun load(): List<Note> {
-        if (!file.exists()) return emptyList()
-        return runCatching {
+    fun load(): List<Note> = synchronized(LOCK) {
+        if (!file.exists()) emptyList()
+        else runCatching {
             val arr = JSONArray(file.readText())
             (0 until arr.length()).map { Note.fromJson(arr.getJSONObject(it)) }
         }.getOrDefault(emptyList())
     }
 
-    @Synchronized
     fun save(notes: List<Note>) {
-        val arr = JSONArray()
-        notes.forEach { arr.put(it.toJson()) }
-        val tmp = File(file.parentFile, "notes.json.tmp")
-        tmp.writeText(arr.toString())
-        tmp.renameTo(file)
+        synchronized(LOCK) {
+            val arr = JSONArray()
+            notes.forEach { arr.put(it.toJson()) }
+            val tmp = File(file.parentFile, "notes.json.tmp")
+            tmp.writeText(arr.toString())
+            tmp.renameTo(file)
+        }
     }
+
+    /** Read-modify-write used by the reminder receiver, which runs outside the app's view model. */
+    fun update(block: (List<Note>) -> List<Note>): List<Note> = synchronized(LOCK) {
+        val next = block(load())
+        save(next)
+        next
+    }
+
+    companion object { private val LOCK = Any() }
 }

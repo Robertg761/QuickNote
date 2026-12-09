@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        vm.reloadAsync() // a reminder's Done / Snooze may have changed notes while we were away
         vm.processPending()
     }
 

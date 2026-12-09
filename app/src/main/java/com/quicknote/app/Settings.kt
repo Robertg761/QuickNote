@@ -38,6 +38,7 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
     var showKey by remember { mutableStateOf(false) }
     var model by remember { mutableStateOf(p.model) }
     var autoCal by remember { mutableStateOf(p.autoCalendar) }
+    var autoFolder by remember { mutableStateOf(p.autoFolder) }
     var calCtx by remember { mutableStateOf(p.calendarContext) }
     var autoVoice by remember { mutableStateOf(p.autoStartVoice) }
     var autoSave by remember { mutableStateOf(p.autoSaveVoice) }
@@ -52,7 +53,7 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
     }
 
     fun save() {
-        p.apiKey = key; p.model = model; p.autoCalendar = autoCal; p.calendarContext = calCtx
+        p.apiKey = key; p.model = model; p.autoCalendar = autoCal; p.autoFolder = autoFolder; p.calendarContext = calCtx
         p.autoStartVoice = autoVoice; p.autoSaveVoice = autoSave; p.calendarId = calId
         p.themeMode = Appearance.mode.name; p.dynamicColor = Appearance.dynamicColor
         onDone()
@@ -109,6 +110,15 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SettingsGroup {
+                SwitchRow(
+                    "File notes into folders automatically", autoFolder,
+                    icon = painterResource(R.drawable.ic_folder),
+                    subtitle = "Claude puts each new note in a folder, creating new folders when needed",
+                ) { autoFolder = it }
             }
 
             // --- Calendar ---

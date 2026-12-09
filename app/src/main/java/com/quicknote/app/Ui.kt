@@ -63,6 +63,7 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
     val notes by vm.notes.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val briefing by vm.briefing.collectAsStateWithLifecycle()
+    val organize by vm.organize.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
@@ -107,6 +108,15 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
 
     editing?.let { n -> EditDialog(n, onDismiss = { editing = null }, onSave = { vm.update(it); editing = null }) }
 
+    if (organize.visible) {
+        OrganizeSheet(
+            plan = organize, notes = notes,
+            onApply = { vm.applyOrganize(organize) },
+            onRetry = { vm.organizeIdeas() },
+            onDismiss = { vm.dismissOrganize() },
+        )
+    }
+
     if (briefing.loading || briefing.text != null || briefing.error != null) {
         BriefingSheet(
             briefing = briefing,
@@ -136,8 +146,30 @@ private fun HomeScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
-    val counts = remember(notes) { Filter.entries.associateWith { NotesViewModel.filter(notes, it, "").size } }
-    val shown = remember(notes, filter, query) { NotesViewModel.filter(notes, filter, query) }
+    var folderFilter by remember { mutableStateOf<FolderFilter>(FolderFilter.All) }
+    var extra by remember { mutableStateOf(SearchFilters()) }
+    var showFilters by remember { mutableStateOf(false) }
+    var newFolder by remember { mutableStateOf(false) }
+    var folderActions by remember { mutableStateOf<String?>(null) }
+    var manageFolders by remember { mutableStateOf(false) }
+    val ownFolders by vm.folderNames.collectAsStateWithLifecycle()
+
+    val folders = remember(notes, ownFolders) { vm.allFolders(notes) }
+    val folderCounts = remember(notes) { notes.filter { !it.done && it.folder != null }.groupingBy { it.folder!!.lowercase() }.eachCount() }
+    val unfiledCount = remember(notes) { notes.count { !it.done && it.folder == null } }
+    val allTags = remember(notes) { notes.flatMap { it.tags }.map { it.lowercase() }.distinct().sorted() }
+    // If the selected folder disappears (deleted or renamed), fall back to all notes.
+    LaunchedEffect(folders) {
+        val f = folderFilter
+        if (f is FolderFilter.In && folders.none { it.equals(f.name, ignoreCase = true) }) folderFilter = FolderFilter.All
+    }
+    // Lowercased text per note, rebuilt only when notes change, so typing stays instant.
+    val index = remember(notes) { Search.index(notes) }
+    val inFolder = remember(notes, folderFilter, extra) { notes.filter { folderFilter.matches(it) && extra.matches(it) } }
+    val counts = remember(inFolder) { Filter.entries.associateWith { NotesViewModel.filter(inFolder, it, "").size } }
+    val shown = remember(notes, filter, query, folderFilter, extra, index) {
+        NotesViewModel.filter(notes, filter, query, folderFilter, extra, index)
+    }
     val today = LocalDate.now()
     val openCount = counts[Filter.OPEN] ?: 0
     val dueToday = remember(notes) { notes.count { !it.done && it.dueLocalDate == today } }
@@ -154,7 +186,9 @@ private fun HomeScreen(
             searching = searching,
             query = query,
             onQuery = { query = it },
-            onSearch = { searching = it; if (!it) query = "" },
+            onSearch = { searching = it; if (!it) { query = ""; extra = SearchFilters() } },
+            filterCount = extra.count,
+            onFilters = { showFilters = true },
             openCount = openCount,
             dueToday = dueToday,
             pendingCount = pendingCount,
@@ -166,16 +200,28 @@ private fun HomeScreen(
             },
             onRetry = { vm.processPending() },
             onClearDone = { vm.clearDone() },
+            onOrganize = { vm.organizeIdeas() },
             onSettings = onSettings,
         )
 
         CaptureCard(vm, activity)
 
+        FolderRow(
+            folders = folders, counts = folderCounts, unfiled = unfiledCount, selected = folderFilter,
+            onSelect = { folderFilter = it },
+            onLongPress = { folderActions = it },
+            onNew = { newFolder = true },
+            onOrganize = { vm.organizeIdeas() },
+            onManage = { manageFolders = true },
+        )
+
         FilterRow(filter = filter, counts = counts, onSelect = { filter = it })
 
-        AnimatedVisibility(searching && query.isNotBlank()) {
+        AnimatedVisibility(searching && (query.isNotBlank() || !extra.isEmpty)) {
+            val what = if (query.isNotBlank()) " for “${query.trim()}”" else ""
+            val withFilters = if (!extra.isEmpty) " · ${extra.count} filter${if (extra.count == 1) "" else "s"}" else ""
             Text(
-                "${shown.size} result${if (shown.size == 1) "" else "s"} for “${query.trim()}”",
+                "${shown.size} result${if (shown.size == 1) "" else "s"}$what$withFilters",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp),
@@ -192,6 +238,23 @@ private fun HomeScreen(
             contentPadding = PaddingValues(bottom = navBottom + 48.dp),
         )
     }
+
+    if (showFilters) FilterSheet(extra, allTags, onChange = { extra = it }, onDismiss = { showFilters = false })
+    if (newFolder) {
+        TextInputDialog("New folder", placeholder = "e.g. App ideas", confirmLabel = "Create", onDismiss = { newFolder = false }) {
+            vm.createFolder(it)?.let { f -> folderFilter = FolderFilter.In(f) }
+            newFolder = false
+        }
+    }
+    folderActions?.let { f ->
+        FolderActionsDialog(
+            folder = f, count = folderCounts[f.lowercase()] ?: 0,
+            onDismiss = { folderActions = null },
+            onRename = { vm.renameFolder(f, it); folderActions = null },
+            onDelete = { vm.deleteFolder(f); folderActions = null },
+        )
+    }
+    if (manageFolders) ManageFoldersSheet(vm, folders, folderCounts, onDismiss = { manageFolders = false })
 }
 
 private fun greeting(now: LocalTime = LocalTime.now()) = when (now.hour) {
@@ -213,10 +276,13 @@ private fun HomeHeader(
     query: String,
     onQuery: (String) -> Unit,
     onSearch: (Boolean) -> Unit,
+    filterCount: Int,
+    onFilters: () -> Unit,
     openCount: Int,
     dueToday: Int,
     pendingCount: Int,
     onPlanDay: () -> Unit,
+    onOrganize: () -> Unit,
     onExport: () -> Unit,
     onRetry: () -> Unit,
     onClearDone: () -> Unit,
@@ -232,7 +298,7 @@ private fun HomeHeader(
                 label = "search",
             ) { isSearching ->
                 if (isSearching) {
-                    SearchPill(query, onQuery, onClose = { onSearch(false) }, Modifier.padding(start = 8.dp, end = 12.dp))
+                    SearchPill(query, onQuery, onClose = { onSearch(false) }, filterCount, onFilters, Modifier.padding(start = 8.dp, end = 12.dp))
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -256,7 +322,7 @@ private fun HomeHeader(
                             }
                         }
                         IconButton(onClick = { onSearch(true) }) { Icon(Icons.Default.Search, "Search") }
-                        OverflowMenu(pendingCount, onPlanDay, onExport, onRetry, onClearDone, onSettings)
+                        OverflowMenu(pendingCount, onPlanDay, onOrganize, onExport, onRetry, onClearDone, onSettings)
                     }
                 }
             }
@@ -328,7 +394,14 @@ private fun PlanDayCard(openCount: Int, dueToday: Int, onClick: () -> Unit, modi
 }
 
 @Composable
-private fun SearchPill(query: String, onQuery: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+private fun SearchPill(
+    query: String,
+    onQuery: (String) -> Unit,
+    onClose: () -> Unit,
+    filterCount: Int,
+    onFilters: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -339,7 +412,7 @@ private fun SearchPill(query: String, onQuery: (String) -> Unit, onClose: () -> 
     ) {
         IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search") }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) Text("Search notes, tags…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
+            if (query.isEmpty()) Text("Search notes, #tags, folder:…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
             BasicTextField(
                 value = query, onValueChange = onQuery, singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
@@ -352,6 +425,11 @@ private fun SearchPill(query: String, onQuery: (String) -> Unit, onClose: () -> 
         AnimatedVisibility(query.isNotEmpty(), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
             IconButton(onClick = { onQuery("") }) { Icon(Icons.Default.Clear, "Clear search") }
         }
+        IconButton(onClick = onFilters) {
+            BadgedBox(badge = { if (filterCount > 0) Badge { Text(filterCount.toString()) } }) {
+                Icon(Icons.Default.List, "Filters", tint = if (filterCount > 0) scheme.primary else scheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
@@ -359,6 +437,7 @@ private fun SearchPill(query: String, onQuery: (String) -> Unit, onClose: () -> 
 private fun OverflowMenu(
     pendingCount: Int,
     onPlanDay: () -> Unit,
+    onOrganize: () -> Unit,
     onExport: () -> Unit,
     onRetry: () -> Unit,
     onClearDone: () -> Unit,
@@ -382,6 +461,7 @@ private fun OverflowMenu(
                 contentPadding = PaddingValues(horizontal = 16.dp),
             )
             item("Plan my day", { Icon(painterResource(R.drawable.shell_sparkle), null, tint = MaterialTheme.colorScheme.tertiary) }, action = onPlanDay)
+            item("Organize into folders", { Icon(painterResource(R.drawable.ic_folder), null, tint = MaterialTheme.colorScheme.tertiary) }, action = onOrganize)
             item("Export as Markdown", { Icon(painterResource(R.drawable.shell_export), null) }, action = onExport)
             item("Retry unprocessed", { Icon(Icons.Default.Refresh, null) }, trailing = pendingCount.takeIf { it > 0 }?.toString(), action = onRetry)
             item("Clear completed", { Icon(painterResource(R.drawable.shell_sweep), null) }, action = onClearDone)

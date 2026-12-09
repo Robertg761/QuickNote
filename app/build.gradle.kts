@@ -12,13 +12,16 @@ android {
         applicationId = "com.quicknote.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "1.2"
     }
 
+    // The release key is not in the repo. CI builds an unsigned APK, which is signed afterwards
+    // with the project's key; a local build signs directly when app/quicknote-release.jks exists.
+    val releaseKey = file("quicknote-release.jks")
     signingConfigs {
         create("release") {
-            storeFile = file("quicknote-release.jks")
+            storeFile = releaseKey
             storePassword = "quicknote"
             keyAlias = "quicknote"
             keyPassword = "quicknote"
@@ -28,7 +31,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            if (releaseKey.exists()) signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
