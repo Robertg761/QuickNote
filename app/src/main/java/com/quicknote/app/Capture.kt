@@ -100,7 +100,7 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
 
     fun submit() {
         if (text.isBlank()) return
-        if (listening) speech.stop()
+        if (listening) speech.cancel()
         vm.addNote(text)
         ghost = text
         text = ""
@@ -114,9 +114,10 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
         SpeechInput(
             ctx,
             onPartial = { p -> text = (prefix + " " + p).trim() },
-            onFinal = { f ->
-                if (f.isNotBlank()) text = (prefix + " " + f).trim()
-                if (vm.prefs.autoSaveVoice && f.isNotBlank()) submit()
+            // Each finished phrase is committed and listening carries on until you tap stop.
+            onSegment = { f -> prefix = (prefix + " " + f).trim(); text = prefix },
+            onSessionEnd = {
+                if (vm.prefs.autoSaveVoice && text.isNotBlank()) submit()
             },
             onListeningChanged = { on ->
                 listening = on
@@ -130,7 +131,7 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
             },
         )
     }
-    DisposableEffect(Unit) { onDispose { speech.stop() } }
+    DisposableEffect(Unit) { onDispose { speech.cancel() } }
 
     fun startVoice() { prefix = text; speech.start() }
 

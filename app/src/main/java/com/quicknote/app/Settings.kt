@@ -180,7 +180,7 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
             SettingsGroup {
                 SwitchRow("Listen on open", autoVoice, icon = painterResource(R.drawable.ic_mic), subtitle = "Start listening as soon as the app opens") { autoVoice = it }
                 GroupDivider()
-                SwitchRow("Save when I stop talking", autoSave, icon = rememberVectorPainter(Icons.Default.Check), subtitle = "No need to tap Save after a voice note") { autoSave = it }
+                SwitchRow("Save when I tap stop", autoSave, icon = rememberVectorPainter(Icons.Default.Check), subtitle = "Voice keeps listening through pauses; tapping stop saves the note") { autoSave = it }
             }
 
             // --- Appearance ---
