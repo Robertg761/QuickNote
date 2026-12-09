@@ -60,21 +60,39 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         return "Current local date/time: ${now.format(DateTimeFormatter.ofPattern("EEEE yyyy-MM-dd HH:mm"))} (${now.zone.id})."
     }
 
-    private fun call(params: MessageCreateParams): String {
+    /** Effort is sent when the model supports it; see [call] for the fallback when it doesn't. */
+    private fun outputConfig(format: JsonOutputFormat?, withEffort: Boolean): OutputConfig {
+        val b = OutputConfig.builder()
+        if (withEffort) b.effort(OutputConfig.Effort.LOW)
+        if (format != null) b.format(format)
+        return b.build()
+    }
+
+    /**
+     * Sends one request built by [build] (its argument says whether to include `effort`). If the
+     * API rejects `effort` for the chosen model, the request is sent once more without it.
+     * Every failure becomes an [OrganizerException] with a short, plain message.
+     */
+    private fun call(build: (withEffort: Boolean) -> MessageCreateParams): String {
         val response: Message = try {
-            client.messages().create(params)
+            try {
+                client.messages().create(build(true))
+            } catch (e: AnthropicServiceException) {
+                val msg = apiMessage(e).orEmpty()
+                if (e.statusCode() == 400 && msg.contains("effort", ignoreCase = true)) client.messages().create(build(false)) else throw e
+            }
         } catch (e: UnauthorizedException) {
-            throw OrganizerException("Invalid API key — check Settings.")
+            throw OrganizerException("Your API key wasn't accepted. Check it in Settings.")
         } catch (e: RateLimitException) {
-            throw OrganizerException("Rate limited by the API — will retry later.")
+            throw OrganizerException("Claude is busy (rate limited). Tap Retry in a minute.")
         } catch (e: AnthropicServiceException) {
-            throw OrganizerException("API error ${e.statusCode()}: ${e.message}")
+            throw OrganizerException(friendlyError(e.statusCode(), apiMessage(e), model))
         } catch (e: AnthropicIoException) {
-            throw OrganizerException("Network problem — will retry when online.")
+            throw OrganizerException("No connection. Tap Retry when you're online.")
         }
         val stop = response.stopReason().orElse(null)
         if (stop == StopReason.REFUSAL) throw OrganizerException("Claude declined to process this note.")
-        if (stop == StopReason.MAX_TOKENS) throw OrganizerException("Response was cut off.")
+        if (stop == StopReason.MAX_TOKENS) throw OrganizerException("Claude's answer was cut off. Tap Retry.")
         return response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
     }
 
@@ -95,10 +113,9 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             .model(model)
             .maxTokens(4000L)
             .system(system)
-            .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).format(noteSchema).build())
             .addUserMessage(note.rawText)
             .build()
-        val o = JSONObject(call(params))
+        val o = JSONObject(call { effort -> params.toBuilder().outputConfig(outputConfig(noteSchema, effort)).build() })
         val dueDate = o.optString("due_date").trim().ifBlank { null }
         val dueTime = o.optString("due_time").trim().ifBlank { null }
         val duration = o.optInt("duration_minutes", 0).takeIf { it > 0 }
@@ -134,10 +151,9 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
                     "Sections in this order, each starting with a plain label line: 'Today's schedule', 'Focus on', 'If you have time', 'Heads up' (overdue or soon-due items; omit if none). " +
                     "Suggest when to do the top tasks around the calendar. Keep it under 200 words.\n" + nowLine()
             )
-            .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).build())
             .addUserMessage("Today's calendar:\n$todayEvents\n\nOpen notes and tasks:\n$notesText")
             .build()
-        return call(params).trim()
+        return call { effort -> params.toBuilder().outputConfig(outputConfig(null, effort)).build() }.trim()
     }
     /**
      * The one "organize" AI feature: groups notes into folders, reusing existing folders where they
@@ -185,11 +201,10 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
                     "unless nothing else fits. Prefer a handful of meaningful folders over one folder per note, " +
                     "but don't force unrelated notes together. Put every note number in exactly one folder."
             )
-            .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).format(schema).build())
             .addUserMessage("Existing folders: $existing\n\nNotes:\n$listing")
             .build()
 
-        val o = JSONObject(call(params))
+        val o = JSONObject(call { effort -> params.toBuilder().outputConfig(outputConfig(schema, effort)).build() })
         val arr = o.optJSONArray("folders") ?: throw OrganizerException("Claude didn't return any folders.")
         val result = linkedMapOf<String, MutableList<String>>()
         val used = mutableSetOf<Int>()
@@ -207,4 +222,37 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         }
         return result.filterValues { it.isNotEmpty() }
     }
+}
+
+/** The human-readable "message" inside an API error body, e.g. "Your credit balance is too low…". */
+internal fun apiMessage(e: Exception): String? {
+    // A regex rather than a JSON parser, so it also works on cut-off bodies.
+    val raw = e.message ?: return null
+    val m = Regex(""""message"\s*:\s*"((?:[^"\\]|\\.)*)"""").find(raw) ?: return null
+    return m.groupValues[1].replace("\\n", " ").replace("\\\"", "\"").replace("\\\\", "\\").trim().ifBlank { null }
+}
+
+/** Turns an API failure into one short sentence a person can act on. Never shows raw JSON. */
+internal fun friendlyError(status: Int, apiMessage: String?, model: String): String {
+    val m = apiMessage.orEmpty().lowercase()
+    return when {
+        "credit balance" in m || "billing" in m -> "Your Anthropic account is out of credits. Add credits at console.anthropic.com, then tap Retry."
+        status == 404 || ("model" in m && ("not found" in m || "invalid" in m || "does not exist" in m)) ->
+            "The model \"$model\" isn't available. Set Model in Settings to ${Prefs.DEFAULT_MODEL}."
+        status == 403 -> "This API key isn't allowed to use Claude. Check it in Settings."
+        status == 413 -> "This note is too long for Claude to organize."
+        status == 529 || status >= 500 -> "Claude is having trouble right now. Tap Retry in a bit."
+        apiMessage != null -> "Claude couldn't organize this: " + apiMessage.substringBefore('\n').take(140)
+        else -> "Claude couldn't organize this note (error $status). Tap Retry."
+    }
+}
+
+/** For errors saved by older versions, which stored the raw API response. */
+fun readableError(stored: String?): String? = when {
+    stored == null -> null
+    '{' in stored -> {
+        val status = Regex("""\b(\d{3})\b""").find(stored)?.value?.toIntOrNull() ?: 400
+        friendlyError(status, apiMessage(Exception(stored)), Prefs.DEFAULT_MODEL)
+    }
+    else -> stored
 }

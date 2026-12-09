@@ -550,7 +550,7 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                         needsAttention -> {
                             Spacer(Modifier.height(10.dp))
                             AttentionBanner(
-                                message = n.error ?: "Couldn't organize this note.",
+                                message = readableError(n.error) ?: "Couldn't organize this note.",
                                 onRetry = { vm.reprocess(n.id) },
                             )
                         }
