@@ -201,7 +201,7 @@ object Reminders {
     fun morningSummary(notes: List<Note>, today: java.time.LocalDate = java.time.LocalDate.now()): Pair<String, List<String>>? {
         val open = notes.filter { !it.done && !it.inTrash }
         val dueToday = open.filter { it.dueLocalDate == today }
-            .sortedWith(compareBy<Note>(nullsLast()) { it.dueLocalTime }.thenBy { it.priority.ordinal })
+            .sortedWith(byDueTime.thenBy { it.priority.ordinal })
         val late = open.filter { it.dueLocalDate?.isBefore(today) == true }
         if (dueToday.isEmpty() && late.isEmpty()) return null
         val title = when {

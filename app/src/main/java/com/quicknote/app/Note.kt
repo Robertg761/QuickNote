@@ -99,3 +99,8 @@ data class Note(
         }
     }
 }
+
+/** Notes with a time first (earliest first), then the ones without. */
+val byDueTime: Comparator<Note> = Comparator { a, b ->
+    compareValues(a.dueLocalTime ?: LocalTime.MAX, b.dueLocalTime ?: LocalTime.MAX)
+}

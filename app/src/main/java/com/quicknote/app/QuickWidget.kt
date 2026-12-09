@@ -32,7 +32,7 @@ class QuickWidget : AppWidgetProvider() {
         fun summary(notes: List<Note>, today: LocalDate = LocalDate.now()): String {
             val open = notes.filter { !it.done && !it.inTrash }
             val dueToday = open.filter { it.dueLocalDate == today }
-                .sortedWith(compareBy<Note>(nullsLast()) { it.dueLocalTime }.thenBy { it.priority.ordinal })
+                .sortedWith(byDueTime.thenBy { it.priority.ordinal })
             val late = open.count { it.dueLocalDate?.isBefore(today) == true }
             return when {
                 dueToday.isNotEmpty() -> "Today: " + dueToday.take(3).joinToString(" · ") { it.displayTitle } +
