@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
+import com.quicknote.app.update.AppUpdater
 
 class MainActivity : ComponentActivity() {
     private val vm: NotesViewModel by viewModels()
@@ -28,6 +29,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent, firstLaunch = false)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppUpdater.get(this).foreground() // at most one GitHub check a day, or resume a download
     }
 
     override fun onResume() {

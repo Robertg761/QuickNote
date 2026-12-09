@@ -38,3 +38,67 @@ jobs:
           git config user.email "github-actions@users.noreply.github.com"
           git add -A && git commit -qm "Unsigned APK for ${GITHUB_REF_NAME} @ ${GITHUB_SHA}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" ci-builds
+
+  # Publishes a signed GitHub Release that the app's updater picks up (same flow as Sonder).
+  # Runs on main when app/build.gradle.kts has a versionName that has no release yet.
+  # Needs repo secrets QUICKNOTE_KEYSTORE_B64 and QUICKNOTE_KEYSTORE_PASSWORD, plus RELEASES_TOKEN
+  # when releases go to a different repo than this one.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: quicknote-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version and skip published releases
+        id: version
+        env:
+          HAS_KEY: ${{ secrets.QUICKNOTE_KEYSTORE_B64 != '' }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+        run: |
+          version=$(python3 scripts/version.py)
+          repo=$(python3 scripts/version.py repo)
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::warning::Signing secrets are not set, so no release was published."
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+          elif gh release view "v$version" --repo "$repo" >/dev/null 2>&1; then
+            echo "Release v$version already exists in $repo."
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.version.outputs.publish == 'true'
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.version.outputs.publish == 'true'
+      - name: Install build tools
+        if: steps.version.outputs.publish == 'true'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"'
+      - name: Build release
+        if: steps.version.outputs.publish == 'true'
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Sign and verify release
+        if: steps.version.outputs.publish == 'true'
+        env:
+          QUICKNOTE_KEYSTORE_B64: ${{ secrets.QUICKNOTE_KEYSTORE_B64 }}
+          QUICKNOTE_KEYSTORE_PASSWORD: ${{ secrets.QUICKNOTE_KEYSTORE_PASSWORD }}
+        run: python3 scripts/sign_release.py
+      - name: Publish APK and checksums
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+          RELEASE_VERSION: ${{ steps.version.outputs.name }}
+          RELEASE_REPO: ${{ steps.version.outputs.repo }}
+        run: |
+          target=()
+          [ "$RELEASE_REPO" = "$GITHUB_REPOSITORY" ] && target=(--target "$GITHUB_SHA")
+          gh release create "v$RELEASE_VERSION" dist/* --repo "$RELEASE_REPO" "${target[@]}" \
+            --title "QuickNote $RELEASE_VERSION" --notes-file RELEASE_NOTES.md --latest

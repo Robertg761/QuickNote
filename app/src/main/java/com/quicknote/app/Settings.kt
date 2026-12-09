@@ -28,6 +28,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.quicknote.app.update.AppUpdater
 
 @Composable
 fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
@@ -196,6 +198,38 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                     ) { Appearance.dynamicColor = it }
                 }
             }
+
+            // --- App updates ---
+            val updater = remember { AppUpdater.get(ctx) }
+            val updates by updater.state.collectAsStateWithLifecycle()
+            SectionHeader("App updates")
+            SettingsGroup {
+                SwitchRow(
+                    "Check for updates automatically", updates.automatic,
+                    icon = rememberVectorPainter(Icons.Default.Notifications),
+                    subtitle = "Looks for a new version on GitHub when you open QuickNote, at most once a day",
+                ) { updater.automatic(it) }
+                GroupDivider()
+                SettingsRow(
+                    icon = rememberVectorPainter(Icons.Default.Refresh),
+                    title = if (updates.checking) "Checking for updates…" else "Check for updates",
+                    subtitle = "Installed version ${BuildConfig.VERSION_NAME}",
+                    onClick = { updater.check() },
+                ) {}
+                updates.available?.let { a ->
+                    GroupDivider()
+                    SettingsRow(
+                        icon = rememberVectorPainter(Icons.Default.KeyboardArrowDown),
+                        title = "Update to ${a.version}",
+                        subtitle = if (updates.phase == "ready") "Downloaded and ready to install" else "See what's new and download",
+                        onClick = { updater.showSheet() },
+                    ) {}
+                }
+            }
+            if (updates.message.isNotBlank()) Text(
+                updates.message, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+            )
 
             Text(
                 "Tip: long-press the app icon for a \"Voice note\" shortcut, or share text from any app to QuickNote.",
