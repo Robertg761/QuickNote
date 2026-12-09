@@ -2,7 +2,10 @@ package com.quicknote.app
 
 import android.Manifest
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import androidx.activity.result.contract.ActivityResultContracts
 import com.quicknote.app.update.AppUpdater
 import com.quicknote.app.update.UpdateSheet
@@ -65,7 +68,6 @@ import kotlin.math.roundToInt
 @Composable
 fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
     val notes by vm.notes.collectAsStateWithLifecycle()
-    val message by vm.message.collectAsStateWithLifecycle()
     val briefing by vm.briefing.collectAsStateWithLifecycle()
     val organize by vm.organize.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
@@ -76,7 +78,7 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
 
     // Ask for calendar access once, up front, so the organizer can file events.
     val calPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        vm.reloadAsync() // a note pinned to the notifications can show now that they are allowed
+        vm.notificationPermissionAnswered() // shows notes pinned to the notifications, or says why it can't
     }
     val folderStyles by vm.folderStyles.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -102,21 +104,29 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
         if (r == SnackbarResult.ActionPerformed) updater.showSheet()
     }
 
-    LaunchedEffect(message) {
-        val m = message ?: return@LaunchedEffect
-        vm.consumeMessage()
-        if (m == "UNDO_DELETE") {
-            val r = snackbar.showSnackbar("Note deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
-            if (r == SnackbarResult.ActionPerformed) vm.undoDelete() else vm.finalizeDelete()
-        } else if (m.startsWith(NotesViewModel.PINNED_MESSAGE)) {
-            // A pinned note can also wait in the notification shade, one tap away from here.
-            val id = m.removePrefix(NotesViewModel.PINNED_MESSAGE)
-            val r = snackbar.showSnackbar("Pinned to the top of Now", actionLabel = "Also in notifications", duration = SnackbarDuration.Long)
-            if (r == SnackbarResult.ActionPerformed) {
-                vm.keepInShade(id)
-                if (android.os.Build.VERSION.SDK_INT >= 33 && !Reminders.canNotify(ctx)) calPerm.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+    // One collector for the app's short messages. It must not be keyed on the message itself:
+    // clearing the message would restart the effect and take the snackbar down with it.
+    LaunchedEffect(Unit) {
+        vm.message.filterNotNull().collectLatest { m ->
+            vm.consumeMessage()
+            when {
+                m == "UNDO_DELETE" -> {
+                    val r = snackbar.showSnackbar("Note deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
+                    if (r == SnackbarResult.ActionPerformed) vm.undoDelete() else vm.finalizeDelete()
+                }
+                m.startsWith(NotesViewModel.PINNED_MESSAGE) -> {
+                    // A pinned note can also wait in the notification shade, one tap away from here.
+                    val id = m.removePrefix(NotesViewModel.PINNED_MESSAGE)
+                    val r = snackbar.showSnackbar("Pinned to the top of Now", actionLabel = "Also in notifications", duration = SnackbarDuration.Long)
+                    if (r == SnackbarResult.ActionPerformed) vm.setInShade(id, true)
+                }
+                m == NotesViewModel.ASK_NOTIFICATIONS -> {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) calPerm.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                    else vm.notificationPermissionAnswered()
+                }
+                else -> snackbar.showSnackbar(m)
             }
-        } else snackbar.showSnackbar(m)
+        }
     }
 
     // Icons and text outside a Surface default to black, so set the page's content color once here
@@ -191,7 +201,8 @@ private fun HomeScreen(
     var filter by rememberSaveable { mutableStateOf(Filter.NOW) }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    // While searching the big header is hidden, so it must not swallow the first part of a scroll.
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState(), canScroll = { !searching })
     val listState = rememberLazyListState()
 
     var folderFilter by remember { mutableStateOf<FolderFilter>(FolderFilter.All) }
@@ -236,8 +247,10 @@ private fun HomeScreen(
     // A search looks through every note, whichever view it started from (Now would cap it at three).
     val activeSearch = searching && (query.isNotBlank() || !extra.isEmpty)
     val view = if (activeSearch) Filter.ALL else filter
-    val shown = remember(notes, view, query, folderFilter, extra, index) {
-        NotesViewModel.filter(notes, view, query, folderFilter, extra, index)
+    // ...and every folder: the folder chip is hidden while searching, so nothing would say otherwise.
+    val searchedFolder = if (activeSearch) FolderFilter.All else folderFilter
+    val shown = remember(notes, view, query, searchedFolder, extra, index) {
+        NotesViewModel.filter(notes, view, query, searchedFolder, extra, index)
     }
     val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
     val topTags = remember(notes) {
@@ -248,6 +261,7 @@ private fun HomeScreen(
         vm.rememberSearch(query)
         searching = false; query = ""; extra = SearchFilters()
     }
+    BackHandler(enabled = searching) { closeSearch() }
 
     // Pull down past the top of the list to open search, the way you'd reach for it without looking.
     val haptics = LocalHapticFeedback.current
@@ -301,7 +315,7 @@ private fun HomeScreen(
                 onQuery = { query = it },
                 onSearch = { if (it) searching = true else closeSearch() },
                 onSubmitSearch = { vm.rememberSearch(query) },
-                filterCount = extra.count,
+                filterCount = extra.count - (if (extra.folder != null) 1 else 0),
                 onFilters = { showFilters = true },
                 onPlanDay = { vm.planDay() },
                 trashCount = trash.size,
@@ -341,7 +355,7 @@ private fun HomeScreen(
                     extra.folder?.let { f ->
                         Spacer(Modifier.width(8.dp))
                         Row(
-                            Modifier.height(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            Modifier.height(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                 .clickable(onClickLabel = "Search every folder", role = Role.Button) { extra = extra.copy(folder = null) }
                                 .padding(start = 8.dp, end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -375,7 +389,7 @@ private fun HomeScreen(
                 vm = vm,
                 onEdit = onEdit,
                 state = listState,
-                showFolder = folderFilter == FolderFilter.All,
+                showFolder = searchedFolder == FolderFilter.All,
                 emptyTitle = when {
                     activeSearch -> "No matches"
                     notes.isEmpty() -> "Nothing here yet"
@@ -460,7 +474,7 @@ private fun HomeScreen(
 
 /** One quiet line: what today holds and what's already done. No backlog counts, on purpose. */
 private fun summaryLine(open: Int, dueToday: Int, doneToday: Int): String = buildList {
-    add(when { open == 0 -> "All caught up"; dueToday > 0 -> "$dueToday for today"; else -> "Nothing due today" })
+    add(when { open == 0 -> "All caught up"; dueToday > 0 -> "$dueToday for today"; else -> "No deadlines today" })
     if (doneToday > 0) add("$doneToday done today")
 }.joinToString("  ·  ")
 
@@ -611,6 +625,13 @@ private fun HomeHeader(
                         ) {
                             Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Icon(Icons.Rounded.KeyboardArrowDown, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        }
+                        // Once the chips have scrolled away, their two destinations stay reachable up here.
+                        if (collapsed > 0.55f) {
+                            IconButton(onClick = onWeb) { Icon(painterResource(R.drawable.shell_web), "Idea web", modifier = Modifier.size(22.dp)) }
+                            IconButton(onClick = onPlanDay) {
+                                Icon(painterResource(R.drawable.shell_sparkle), "Plan my day", tint = scheme.tertiary, modifier = Modifier.size(22.dp))
+                            }
                         }
                         IconButton(onClick = { onSearch(true) }) { Icon(Icons.Default.Search, "Search") }
                         OverflowMenu(trashCount, onTrash, sweepCount, onSweep, onSettings)

@@ -932,6 +932,12 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
                         tint = if (n.pinned) cs.primary else cs.onSurfaceVariant,
                         onClick = { vm.togglePin(n.id) },
                     )
+                    if (n.pinned && !n.done) PillAction(
+                        rememberVectorPainter(Icons.Outlined.Notifications),
+                        if (n.inShade) "In notifications" else "Show in notifications",
+                        tint = if (n.inShade) cs.primary else cs.onSurfaceVariant,
+                        onClick = { vm.setInShade(n.id, !n.inShade) },
+                    )
                     PillAction(painterResource(R.drawable.ic_folder), if (n.folder == null) "Folder" else "Move", onClick = { moving = true })
                     if (n.dueLocalDate != null) {
                         if (n.calendarEventId == null) {

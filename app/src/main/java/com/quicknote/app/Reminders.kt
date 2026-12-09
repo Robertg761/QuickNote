@@ -32,6 +32,8 @@ object Reminders {
     const val ACTION_SNOOZE_LATER = "com.quicknote.app.REMINDER_SNOOZE_LATER"
     private const val ACTION_SWIPED = "com.quicknote.app.REMINDER_SWIPED"
     const val ACTION_MORNING = "com.quicknote.app.MORNING_NUDGE"
+    /** A pinned note's lasting notification was swiped away: stop showing it. */
+    private const val ACTION_UNSHADE = "com.quicknote.app.PIN_DISMISSED"
     const val EXTRA_ID = "note_id"
     /** On the intent that opens the app from a reminder: the note to show. */
     const val EXTRA_OPEN_NOTE = "open_note_id"
@@ -141,6 +143,8 @@ object Reminders {
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setContentIntent(openApp(ctx, notificationId(n.id), n.id))
+                // Newer Android lets these be swiped away; take that as "not here, thanks".
+                .setDeleteIntent(pending(ctx, ACTION_UNSHADE, n.id))
                 .addAction(0, "Done", pending(ctx, ACTION_DONE, n.id))
                 .build()
             runCatching { nm.notify(PIN_TAG, notificationId(n.id), notif) }
@@ -211,6 +215,7 @@ object Reminders {
                 cancel(ctx, noteId)
                 syncPinned(ctx, updated)
             }
+            ACTION_UNSHADE -> store.update { list -> list.map { if (it.id == noteId) it.copy(inShade = false) else it } }
             ACTION_SNOOZE -> snooze(ctx, store, noteId, now + SNOOZE_MS)
             ACTION_SNOOZE_LATER -> {
                 val asked = intent.getLongExtra(EXTRA_LATER_AT, 0L)

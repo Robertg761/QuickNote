@@ -9,6 +9,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -232,15 +235,21 @@ fun FolderActionsDialog(
             Column {
                 Text("Colour", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    FolderPalette.forEachIndexed { i, c ->
-                        val picked = c == current
-                        Box(
-                            Modifier.size(28.dp).clip(CircleShape)
-                                .background(if (picked) c.copy(alpha = 0.25f) else androidx.compose.ui.graphics.Color.Transparent)
-                                .clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClickLabel = "Colour ${i + 1}") { onStyle(style.copy(color = i)) },
-                            contentAlignment = Alignment.Center,
-                        ) { Box(Modifier.size(if (picked) 16.dp else 20.dp).clip(CircleShape).background(c)) }
+                // Two rows of four, so every swatch is a comfortable 44dp target.
+                val names = listOf("Indigo", "Blue", "Green", "Olive", "Orange", "Red", "Pink", "Purple")
+                FolderPalette.indices.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        row.forEach { i ->
+                            val c = FolderPalette[i]
+                            val picked = c == current
+                            Box(
+                                Modifier.size(44.dp).clip(CircleShape)
+                                    .background(if (picked) c.copy(alpha = 0.22f) else androidx.compose.ui.graphics.Color.Transparent)
+                                    .selectable(selected = picked, role = androidx.compose.ui.semantics.Role.RadioButton) { onStyle(style.copy(color = i)) }
+                                    .semantics { contentDescription = names.getOrElse(i) { "Colour ${i + 1}" } },
+                                contentAlignment = Alignment.Center,
+                            ) { Box(Modifier.size(if (picked) 22.dp else 26.dp).clip(CircleShape).background(c)) }
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -272,9 +281,12 @@ fun FolderActionsDialog(
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { renaming = true }) { Text("Rename") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         dismissButton = {
-            TextButton(onClick = onDelete, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete folder") }
+            Row {
+                TextButton(onClick = onDelete, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
+                TextButton(onClick = { renaming = true }) { Text("Rename") }
+            }
         },
     )
 }

@@ -442,7 +442,14 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Takes the date and reminder off a note, so it rests in All until it is wanted again. */
     fun unschedule(id: String) = viewModelScope.launch {
-        mutate { list -> list.map { if (it.id == id) it.copy(dueDate = null, dueTime = null, reminderAt = null, reviewedAt = System.currentTimeMillis()) else it } }
+        // Its calendar event goes too: without a date there would be no way left to remove it.
+        get(id)?.calendarEventId?.let { evId -> withContext(Dispatchers.IO) { CalendarHelper.deleteEvent(ctx, evId) } }
+        mutate { list ->
+            list.map {
+                if (it.id == id) it.copy(dueDate = null, dueTime = null, reminderAt = null, calendarEventId = null, wantsCalendar = false, reviewedAt = System.currentTimeMillis())
+                else it
+            }
+        }
         Reminders.cancel(ctx, id)
         _message.value = "Date removed. It's resting in All."
     }
@@ -454,9 +461,19 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         _message.value = if (n.pinned) PINNED_MESSAGE + id else "Unpinned"
     }
 
-    /** Also keeps a pinned note in the notification shade until it is done or unpinned. */
-    fun keepInShade(id: String) = viewModelScope.launch {
-        mutate { list -> list.map { if (it.id == id && it.pinned && !it.done) it.copy(inShade = true) else it } }
+    /** Keeps a pinned note in the notification shade until it is done or unpinned, or takes it out again. */
+    fun setInShade(id: String, on: Boolean) = viewModelScope.launch {
+        mutate { list -> list.map { if (it.id == id) it.copy(inShade = on && it.pinned && !it.done) else it } }
+        // Without permission nothing would show, so ask; the answer comes back to notificationPermissionAnswered.
+        if (on && !Reminders.canNotify(ctx)) _message.value = ASK_NOTIFICATIONS
+    }
+
+    /** After the notification permission prompt: show the pinned notes, or undo the request and say why. */
+    fun notificationPermissionAnswered() = viewModelScope.launch {
+        if (Reminders.canNotify(ctx)) { reload(); return@launch }
+        if (_notes.value.none { it.inShade }) return@launch
+        mutate { list -> list.map { if (it.inShade) it.copy(inShade = false) else it } }
+        _message.value = "Allow notifications for QuickNote in your phone's settings to keep notes there."
     }
 
     /** Weekly sweep: keep an old note as it is and don't ask about it again for a while. */
@@ -595,6 +612,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         const val NOW_MAX = 3
         /** A message that starts with this is "note pinned"; the note's id follows. */
         const val PINNED_MESSAGE = "PINNED:"
+        /** A message asking the screen to request the notification permission. */
+        const val ASK_NOTIFICATIONS = "ASK_NOTIFICATIONS"
 
         /**
          * The last visible character of [s], keeping multi-part emoji (flags, skin tones, families)

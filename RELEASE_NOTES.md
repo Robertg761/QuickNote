@@ -11,7 +11,7 @@
 - Swipe a note left to move it to Later today, Tomorrow or Next week (or take its date off). Swiping no longer deletes. Delete is still one tap away when you open a note.
 
 **Pin what must not vanish**
-- Open a note, tap More, then **Pin**. Pinned notes stay at the top of Now. Tap "Also in notifications" to keep one in your notification shade until it's done.
+- Open a note, tap More, then **Pin**. Pinned notes stay at the top of Now. Tap **Show in notifications** to keep one in your notification shade until it's done.
 
 **Folder colours and emoji**
 - Tap the three dots next to a folder to give it a colour or an emoji. It shows on notes, in the folder list and in the Idea web.
@@ -19,6 +19,7 @@
 **Search that helps**
 - Pull down on the list to search.
 - Before you type, search offers your recent searches, folders and tags to tap.
-- Search now looks through every note, whichever view you started from.
+- Search now looks through every note and every folder, whichever view you started from.
+- The Back button closes search.
 
 Your notes and settings stay when you update.
