@@ -142,8 +142,58 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
                 tags = tags, wantsCalendar = wantsCal,
                 state = ProcessState.PROCESSED, error = null,
                 suggestedFolder = suggested,
-                links = links,
+                links = (note.links + links).distinct(),
             )
+    }
+
+    /** What "Add to this idea" decided: fold the new words into the note, or keep them as their own note. */
+    data class Addition(val separate: Boolean, val title: String, val body: String, val dueDate: String?, val dueTime: String?)
+
+    /**
+     * "Add to this idea": the user said or typed something more about an existing note. Claude either
+     * rewrites the note with the addition folded in, or says it deserves its own (linked) note.
+     */
+    fun addTo(note: Note, addition: String): Addition {
+        fun str(desc: String) = mapOf("type" to "string", "description" to desc)
+        val properties = linkedMapOf<String, Any>(
+            "action" to mapOf("type" to "string", "enum" to listOf("merge", "new"),
+                "description" to "merge = the addition is more detail, a correction, an update or a next step of the same thing, so it belongs inside the existing note. new = it is a separate task or idea that deserves its own note (it will be linked to the existing one)."),
+            "title" to str("For merge: the note's title, changed only if the addition changes what the note is about. For new: empty string."),
+            "body" to str("For merge: the full updated note with the addition folded in where it belongs. Keep every concrete detail from both, fix transcription errors, use short paragraphs or '- ' bullet lines. Do not invent facts. For new: empty string."),
+            "due_date" to str("For merge: YYYY-MM-DD only if the addition sets or changes the date, else empty string. For new: empty string."),
+            "due_time" to str("For merge: 24h HH:mm only if the addition sets or changes the time, else empty string. For new: empty string."),
+        )
+        val schema = JsonOutputFormat.builder().schema(
+            JsonOutputFormat.Schema.builder()
+                .putAdditionalProperty("type", JsonValue.from("object"))
+                .putAdditionalProperty("properties", JsonValue.from(properties))
+                .putAdditionalProperty("required", JsonValue.from(properties.keys.toList()))
+                .putAdditionalProperty("additionalProperties", JsonValue.from(false))
+                .build()
+        ).build()
+        val due = listOfNotNull(note.dueDate, note.dueTime).joinToString(" ")
+        val params = MessageCreateParams.builder()
+            .model(model)
+            .maxTokens(4000L)
+            .system(
+                "You are the organizer inside a quick-capture note app. The user opened one of their notes and dictated or typed " +
+                    "something to add to it. Voice transcripts can contain misheard words; infer the intended word from context. " +
+                    "Decide whether the addition belongs inside the note or is its own note. When in doubt, merge. " +
+                    "Write in the user's voice and keep it concise.\n" + nowLine()
+            )
+            .addUserMessage(
+                "Existing note\nTitle: ${note.displayTitle}\n" + (if (due.isNotBlank()) "Due: $due\n" else "") +
+                    "Text:\n${note.displayBody}\n\nAddition:\n$addition"
+            )
+            .build()
+        val o = JSONObject(call { effort -> params.toBuilder().outputConfig(outputConfig(schema, effort)).build() })
+        return Addition(
+            separate = o.optString("action") == "new",
+            title = o.optString("title").trim(),
+            body = o.optString("body").trim(),
+            dueDate = o.optString("due_date").trim().ifBlank { null },
+            dueTime = o.optString("due_time").trim().ifBlank { null },
+        )
     }
 
     /** "Plan my day": combine today's calendar with open notes into a short briefing. */
