@@ -33,12 +33,16 @@ with tempfile.TemporaryDirectory(prefix='quicknote-sign-', dir=os.environ.get('R
     password = temp / 'password.txt'
     password.write_text(os.environ['QUICKNOTE_KEYSTORE_PASSWORD'])
     password.chmod(0o600)
+    # apksigner reads each file: password once, so the key password needs its own file.
+    key_password = temp / 'key-password.txt'
+    key_password.write_text(os.environ['QUICKNOTE_KEYSTORE_PASSWORD'])
+    key_password.chmod(0o600)
     aligned = temp / 'aligned.apk'
     run(str(build_tools / 'zipalign'), '-f', '-p', '4', 'app/build/outputs/apk/release/app-release-unsigned.apk', str(aligned))
     apk = dist / f'QuickNote-{name}.apk'
     apksigner = str(build_tools / 'lib' / 'apksigner.jar')
     run(str(java), '-jar', apksigner, 'sign', '--ks', str(key), '--ks-key-alias', 'quicknote', '--ks-pass', f'file:{password}',
-        '--key-pass', f'file:{password}', '--v4-signing-enabled', 'false', '--out', str(apk), str(aligned))
+        '--key-pass', f'file:{key_password}', '--v4-signing-enabled', 'false', '--out', str(apk), str(aligned))
     result = run(str(java), '-jar', apksigner, 'verify', '--verbose', '--print-certs', str(apk), capture=True)
     if f'certificate SHA-256 digest: {EXPECTED_CERT}' not in result.stdout:
         raise ValueError('Unexpected signing certificate')
