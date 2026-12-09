@@ -32,7 +32,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -68,7 +75,10 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
     var editing by remember { mutableStateOf<Note?>(null) }
 
     // Ask for calendar access once, up front, so the organizer can file events.
-    val calPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    val calPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        vm.reloadAsync() // a note pinned to the notifications can show now that they are allowed
+    }
+    val folderStyles by vm.folderStyles.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         // Reminders are set automatically now, so notifications are asked for up front too.
         val wanted = buildList {
@@ -98,12 +108,20 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
         if (m == "UNDO_DELETE") {
             val r = snackbar.showSnackbar("Note deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
             if (r == SnackbarResult.ActionPerformed) vm.undoDelete() else vm.finalizeDelete()
+        } else if (m.startsWith(NotesViewModel.PINNED_MESSAGE)) {
+            // A pinned note can also wait in the notification shade, one tap away from here.
+            val id = m.removePrefix(NotesViewModel.PINNED_MESSAGE)
+            val r = snackbar.showSnackbar("Pinned to the top of Now", actionLabel = "Also in notifications", duration = SnackbarDuration.Long)
+            if (r == SnackbarResult.ActionPerformed) {
+                vm.keepInShade(id)
+                if (android.os.Build.VERSION.SDK_INT >= 33 && !Reminders.canNotify(ctx)) calPerm.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+            }
         } else snackbar.showSnackbar(m)
     }
 
     // Icons and text outside a Surface default to black, so set the page's content color once here
     // (otherwise top-bar icons vanish in dark mode).
-    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalFolderStyles provides folderStyles) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // Settings slides over the home screen, which recedes a little underneath for a sense of depth.
         AnimatedContent(
@@ -215,97 +233,165 @@ private fun HomeScreen(
     // Lowercased text per note, rebuilt only when notes change, so typing stays instant.
     val index = remember(notes) { Search.index(notes) }
     val inFolder = remember(notes, folderFilter, extra) { notes.filter { folderFilter.matches(it) && extra.matches(it) } }
-    val shown = remember(notes, filter, query, folderFilter, extra, index) {
-        NotesViewModel.filter(notes, filter, query, folderFilter, extra, index)
+    // A search looks through every note, whichever view it started from (Now would cap it at three).
+    val activeSearch = searching && (query.isNotBlank() || !extra.isEmpty)
+    val view = if (activeSearch) Filter.ALL else filter
+    val shown = remember(notes, view, query, folderFilter, extra, index) {
+        NotesViewModel.filter(notes, view, query, folderFilter, extra, index)
+    }
+    val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
+    val topTags = remember(notes) {
+        notes.flatMap { it.tags }.map { it.lowercase() }.groupingBy { it }.eachCount().entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(8).map { it.key }
+    }
+    fun closeSearch() {
+        vm.rememberSearch(query)
+        searching = false; query = ""; extra = SearchFilters()
+    }
+
+    // Pull down past the top of the list to open search, the way you'd reach for it without looking.
+    val haptics = LocalHapticFeedback.current
+    val pullThreshold = with(LocalDensity.current) { 96.dp.toPx() }
+    val pullToSearch = remember(pullThreshold) {
+        object : NestedScrollConnection {
+            private var pulled = 0f
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f && consumed.y == 0f) pulled += available.y
+                else if (consumed.y != 0f || available.y < 0f) pulled = 0f
+                return Offset.Zero
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val far = pulled >= pullThreshold
+                pulled = 0f
+                if (far && !searching) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    searching = true
+                }
+                return Velocity.Zero
+            }
+        }
     }
     val today = LocalDate.now()
     val openCount = remember(inFolder) { inFolder.count { !it.done } }
     val dueToday = remember(inFolder) { inFolder.count { !it.done && it.dueLocalDate == today } }
-    val overdue = remember(inFolder) { inFolder.count { it.isLate() } }
     val doneToday = remember(notes) { NotesViewModel.doneToday(notes) }
     val sweepCount = remember(notes) { NotesViewModel.sweepCandidates(notes).size }
     // How many open notes the Now view is leaving out, for its "more in All" line.
-    val hiddenInNow = if (filter == Filter.NOW) (openCount - shown.size).coerceAtLeast(0) else 0
-    val pendingCount = remember(notes) { notes.count { it.state != ProcessState.PROCESSED } }
+    val hiddenInNow = if (view == Filter.NOW) (openCount - shown.size).coerceAtLeast(0) else 0
     val title = when (val f = folderFilter) {
         FolderFilter.All -> "All notes"
         FolderFilter.Unfiled -> "Unfiled"
         is FolderFilter.In -> f.name
     }
+    // The big line greets you; a folder's name takes its place while you are inside one.
+    val headline = if (folderFilter == FolderFilter.All) greeting() else title
 
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-        Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
+        Column(Modifier.fillMaxSize().nestedScroll(pullToSearch).nestedScroll(scroll.nestedScrollConnection)) {
             HomeHeader(
                 state = scroll.state,
                 scrolled = listState.canScrollBackward,
                 title = title,
-                summary = summaryLine(openCount, dueToday, overdue, doneToday),
+                headline = headline,
+                folder = (folderFilter as? FolderFilter.In)?.name,
+                summary = summaryLine(openCount, dueToday, doneToday),
                 onTitle = { showFolders = true },
                 searching = searching,
                 query = query,
                 onQuery = { query = it },
-                onSearch = { searching = it; if (!it) { query = ""; extra = SearchFilters() } },
+                onSearch = { if (it) searching = true else closeSearch() },
+                onSubmitSearch = { vm.rememberSearch(query) },
                 filterCount = extra.count,
                 onFilters = { showFilters = true },
-                pendingCount = pendingCount,
                 onPlanDay = { vm.planDay() },
-                onExport = {
-                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "QuickNote export"); putExtra(Intent.EXTRA_TEXT, vm.exportMarkdown())
-                    }, "Export notes"))
-                },
-                onRetry = { vm.processPending() },
-                onClearDone = { vm.clearDone() },
                 trashCount = trash.size,
                 onTrash = { showTrash = true },
                 sweepCount = sweepCount,
                 onSweep = { showSweep = true },
                 onWeb = { showWeb = true },
-                onOrganize = { vm.organizeIdeas() },
                 onSettings = onSettings,
             )
 
-            FilterTabs(filter = filter, onSelect = { filter = it })
+            // While searching, the view tabs step aside: a search covers every note.
+            AnimatedVisibility(
+                !searching,
+                enter = fadeIn(tween(160)) + expandVertically(Motion.size),
+                exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
+            ) { FilterTabs(filter = filter, onSelect = { filter = it }) }
 
             AnimatedVisibility(
-                searching && (query.isNotBlank() || !extra.isEmpty),
+                activeSearch,
                 enter = fadeIn(tween(160)) + expandVertically(Motion.size),
                 exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
             ) {
                 val what = if (query.isNotBlank()) " for “${query.trim()}”" else ""
-                val withFilters = if (!extra.isEmpty) " · ${extra.count} filter${if (extra.count == 1) "" else "s"}" else ""
-                Text(
-                    "${shown.size} result${if (shown.size == 1) "" else "s"}$what$withFilters",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 2.dp),
-                )
+                val others = extra.count - (if (extra.folder != null) 1 else 0)
+                val withFilters = if (others > 0) " · $others filter${if (others == 1) "" else "s"}" else ""
+                Row(
+                    Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${shown.size} result${if (shown.size == 1) "" else "s"}$what$withFilters",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    extra.folder?.let { f ->
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            Modifier.height(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .clickable(onClickLabel = "Search every folder", role = Role.Button) { extra = extra.copy(folder = null) }
+                                .padding(start = 8.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FolderMark(f, size = 14.dp)
+                            Spacer(Modifier.width(4.dp))
+                            Text(f, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                            Spacer(Modifier.width(2.dp))
+                            Icon(Icons.Default.Close, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
             }
 
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            NotesList(
+            if (searching && !activeSearch) {
+                // Nothing typed yet: offer things to tap instead of a blank page.
+                SearchSuggestions(
+                    recent = recentSearches,
+                    folders = folders,
+                    tags = topTags,
+                    onQuery = { query = it },
+                    onFolder = { extra = extra.copy(folder = it) },
+                    onClearRecent = { vm.clearRecentSearches() },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    bottomPadding = navBottom + 96.dp,
+                )
+            } else NotesList(
                 notes = shown,
-                grouped = filter == Filter.ALL,
+                grouped = view == Filter.ALL && !activeSearch,
                 vm = vm,
                 onEdit = onEdit,
                 state = listState,
                 showFolder = folderFilter == FolderFilter.All,
                 emptyTitle = when {
-                    searching && (query.isNotBlank() || !extra.isEmpty) -> "No matches"
+                    activeSearch -> "No matches"
                     notes.isEmpty() -> "Nothing here yet"
-                    filter == Filter.NOW -> "Nothing needs you right now"
+                    view == Filter.NOW -> "Nothing needs you right now"
                     else -> "All clear"
                 },
                 emptyBody = when {
-                    searching && (query.isNotBlank() || !extra.isEmpty) -> "Try a different word, #tag or filter."
+                    activeSearch -> "Try a different word, #tag or filter."
                     notes.isEmpty() -> "Say or type a thought below. QuickNote tidies it up and files it for you."
-                    filter == Filter.NOW && openCount > 0 -> "$openCount other note${if (openCount == 1) " is" else "s are"} resting in All. Capture a thought below any time."
+                    view == Filter.NOW && openCount > 0 -> "$openCount other note${if (openCount == 1) " is" else "s are"} resting in All. Capture a thought below any time."
                     else -> "Nothing in this view. Capture something new below."
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = navBottom + 96.dp),
                 openNoteId = openNoteId,
-                footer = if (filter == Filter.NOW && !searching && (hiddenInNow > 0 || sweepCount > 0)) ({
+                footer = if (view == Filter.NOW && !searching && (hiddenInNow > 0 || sweepCount > 0)) ({
                     NowFooter(hiddenInNow, sweepCount, onShowAll = { filter = Filter.ALL }, onSweep = { showSweep = true })
                 }) else null,
             )
@@ -345,6 +431,7 @@ private fun HomeScreen(
             onDismiss = { folderActions = null },
             onRename = { vm.renameFolder(f, it); folderActions = null },
             onDelete = { vm.deleteFolder(f); folderActions = null },
+            onStyle = { vm.setFolderStyle(f, it) },
         )
     }
     if (showSweep) {
@@ -371,12 +458,80 @@ private fun HomeScreen(
     if (manageFolders) ManageFoldersSheet(vm, folders, folderCounts, onDismiss = { manageFolders = false })
 }
 
-private fun summaryLine(open: Int, dueToday: Int, overdue: Int, doneToday: Int): String = buildList {
-    add(if (open == 0) "All caught up" else "$open open")
-    if (dueToday > 0) add("$dueToday due today")
-    if (overdue > 0) add("$overdue carried over")
+/** One quiet line: what today holds and what's already done. No backlog counts, on purpose. */
+private fun summaryLine(open: Int, dueToday: Int, doneToday: Int): String = buildList {
+    add(when { open == 0 -> "All caught up"; dueToday > 0 -> "$dueToday for today"; else -> "Nothing due today" })
     if (doneToday > 0) add("$doneToday done today")
 }.joinToString("  ·  ")
+
+private fun greeting(hour: Int = java.time.LocalTime.now().hour): String = when (hour) {
+    in 5..11 -> "Good morning"
+    in 12..16 -> "Good afternoon"
+    else -> "Good evening"
+}
+
+/** What search shows before anything is typed: recent searches, folders and common tags, all one tap. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchSuggestions(
+    recent: List<String>,
+    folders: List<String>,
+    tags: List<String>,
+    onQuery: (String) -> Unit,
+    onFolder: (String) -> Unit,
+    onClearRecent: () -> Unit,
+    modifier: Modifier = Modifier,
+    bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = bottomPadding)) {
+        @Composable
+        fun label(text: String, action: String? = null, onAction: () -> Unit = {}) {
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(text, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                if (action != null) TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(action, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        @Composable
+        fun chip(text: String, onClick: () -> Unit, leading: (@Composable () -> Unit)? = null) {
+            Row(
+                Modifier.height(36.dp).clip(CircleShape).background(scheme.surfaceContainerHigh)
+                    .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (leading != null) { leading(); Spacer(Modifier.width(6.dp)) }
+                Text(text, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+            }
+        }
+        if (recent.isEmpty() && folders.isEmpty() && tags.isEmpty()) {
+            Text(
+                "Type a word to look through every note. #word finds a tag.",
+                style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 16.dp),
+            )
+        }
+        if (recent.isNotEmpty()) {
+            label("Recent", action = "Clear", onAction = onClearRecent)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                recent.forEach { q -> chip(q, onClick = { onQuery(q) }) }
+            }
+        }
+        if (folders.isNotEmpty()) {
+            label("Folders")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                folders.forEach { f -> chip(f, onClick = { onFolder(f) }, leading = { FolderMark(f, size = 16.dp) }) }
+            }
+        }
+        if (tags.isNotEmpty()) {
+            label("Tags")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                tags.forEach { t -> chip("#$t", onClick = { onQuery("#$t") }) }
+            }
+        }
+    }
+}
 
 /** The quiet line under the Now list: how much is resting elsewhere, and the weekly sweep. */
 @Composable
@@ -397,8 +552,9 @@ private fun NowFooter(hidden: Int, sweep: Int, onShowAll: () -> Unit, onSweep: (
 }
 
 /**
- * Two-part header: a pinned 56dp action row, and a large title area (date, folder name, summary)
- * that folds away as the list scrolls. Once folded, the folder name moves into the action row.
+ * Two-part header: a pinned 56dp action row, and a large area (date, greeting, one summary line and
+ * three labelled chips: folder, idea web, plan my day) that folds away as the list scrolls. Once
+ * folded, the folder name moves into the action row.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -406,20 +562,19 @@ private fun HomeHeader(
     state: TopAppBarState,
     scrolled: Boolean,
     title: String,
+    headline: String,
+    /** The folder being shown, when it is a real one (so its colour or emoji can be shown). */
+    folder: String?,
     summary: String,
     onTitle: () -> Unit,
     searching: Boolean,
     query: String,
     onQuery: (String) -> Unit,
     onSearch: (Boolean) -> Unit,
+    onSubmitSearch: () -> Unit,
     filterCount: Int,
     onFilters: () -> Unit,
-    pendingCount: Int,
     onPlanDay: () -> Unit,
-    onOrganize: () -> Unit,
-    onExport: () -> Unit,
-    onRetry: () -> Unit,
-    onClearDone: () -> Unit,
     trashCount: Int,
     onTrash: () -> Unit,
     sweepCount: Int,
@@ -440,7 +595,7 @@ private fun HomeHeader(
                 label = "search",
             ) { isSearching ->
                 if (isSearching) {
-                    SearchPill(query, onQuery, onClose = { onSearch(false) }, filterCount, onFilters, Modifier.padding(start = 4.dp, end = 8.dp))
+                    SearchPill(query, onQuery, onClose = { onSearch(false) }, onSubmitSearch, filterCount, onFilters, Modifier.padding(start = 4.dp, end = 8.dp))
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         // The folder name slides up into the bar as the big title scrolls away.
@@ -458,15 +613,18 @@ private fun HomeHeader(
                             Icon(Icons.Rounded.KeyboardArrowDown, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         }
                         IconButton(onClick = { onSearch(true) }) { Icon(Icons.Default.Search, "Search") }
-                        IconButton(onClick = onPlanDay) {
-                            Icon(painterResource(R.drawable.shell_sparkle), "Plan my day", tint = scheme.tertiary, modifier = Modifier.size(22.dp))
-                        }
-                        OverflowMenu(pendingCount, onPlanDay, onOrganize, onExport, onRetry, onClearDone, trashCount, onTrash, sweepCount, onSweep, onWeb, onSettings)
+                        OverflowMenu(trashCount, onTrash, sweepCount, onSweep, onSettings)
                     }
                 }
             }
         }
 
+        // The greeting steps aside while searching, so results start right under the search box.
+        AnimatedVisibility(
+            !searching,
+            enter = fadeIn(tween(180)) + expandVertically(Motion.size),
+            exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
+        ) {
         CollapsingArea(state) {
             Column(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
@@ -483,26 +641,18 @@ private fun HomeHeader(
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 8.dp),
                 )
-                Row(
-                    Modifier.clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "Switch folder", role = Role.Button, onClick = onTitle)
-                        .padding(start = 8.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AnimatedContent(
-                        targetState = title,
-                        transitionSpec = {
-                            (fadeIn(tween(200, delayMillis = 60)) + slideInVertically(Motion.placement) { it / 2 }) togetherWith
-                                (fadeOut(tween(120)) + slideOutVertically(Motion.placement) { -it / 2 }) using SizeTransform(clip = false)
-                        },
-                        label = "title",
-                    ) { t ->
-                        Text(t, style = MaterialTheme.typography.headlineLarge, color = scheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    Box(
-                        Modifier.size(28.dp).clip(CircleShape).background(scheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.KeyboardArrowDown, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) }
+                AnimatedContent(
+                    targetState = headline,
+                    transitionSpec = {
+                        (fadeIn(tween(200, delayMillis = 60)) + slideInVertically(Motion.placement) { it / 2 }) togetherWith
+                            (fadeOut(tween(120)) + slideOutVertically(Motion.placement) { -it / 2 }) using SizeTransform(clip = false)
+                    },
+                    label = "headline",
+                ) { t ->
+                    Text(
+                        t, style = MaterialTheme.typography.headlineLarge, color = scheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                    )
                 }
                 AnimatedContent(
                     targetState = summary,
@@ -511,7 +661,25 @@ private fun HomeHeader(
                 ) { s ->
                     Text(s, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
                 }
+                Spacer(Modifier.height(12.dp))
+                // Where you are and the two places worth a visit, each with its name on it.
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 4.dp, end = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HeaderChip(title, onClick = onTitle, onClickLabel = "Switch folder", chevron = true) {
+                        if (folder != null) FolderMark(folder, size = 18.dp)
+                        else Icon(painterResource(R.drawable.ic_folder), null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                    HeaderChip("Idea web", onClick = onWeb) {
+                        Icon(painterResource(R.drawable.shell_web), null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                    }
+                    HeaderChip("Plan my day", onClick = onPlanDay) {
+                        Icon(painterResource(R.drawable.shell_sparkle), null, tint = scheme.tertiary, modifier = Modifier.size(18.dp))
+                    }
+                }
             }
+        }
         }
         // A hairline appears only once content scrolls under the header.
         val line by animateFloatAsState(if (scrolled) 1f else 0f, tween(200), label = "hairline")
@@ -533,11 +701,39 @@ private fun CollapsingArea(state: TopAppBarState, content: @Composable () -> Uni
     }
 }
 
+/** A small labelled pill in the header: an icon, a name, and a chevron when it opens a picker. */
+@Composable
+private fun HeaderChip(
+    label: String,
+    onClick: () -> Unit,
+    onClickLabel: String? = null,
+    chevron: Boolean = false,
+    leading: @Composable () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        Modifier.pressScale(interaction, 0.96f).height(36.dp).clip(CircleShape).background(scheme.surfaceContainerHigh)
+            .clickable(interactionSource = interaction, indication = ripple(), role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
+            .padding(start = 12.dp, end = if (chevron) 8.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading()
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp),
+        )
+        if (chevron) Icon(Icons.Rounded.KeyboardArrowDown, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+    }
+}
+
 @Composable
 private fun SearchPill(
     query: String,
     onQuery: (String) -> Unit,
     onClose: () -> Unit,
+    onSubmit: () -> Unit,
     filterCount: Int,
     onFilters: () -> Unit,
     modifier: Modifier = Modifier,
@@ -558,7 +754,7 @@ private fun SearchPill(
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
                 cursorBrush = SolidColor(scheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onSubmit() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         }
@@ -573,19 +769,13 @@ private fun SearchPill(
     }
 }
 
+/** Only the housekeeping lives here now: the sweep, Trash and Settings. */
 @Composable
 private fun OverflowMenu(
-    pendingCount: Int,
-    onPlanDay: () -> Unit,
-    onOrganize: () -> Unit,
-    onExport: () -> Unit,
-    onRetry: () -> Unit,
-    onClearDone: () -> Unit,
     trashCount: Int,
     onTrash: () -> Unit,
     sweepCount: Int,
     onSweep: () -> Unit,
-    onWeb: () -> Unit,
     onSettings: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -605,12 +795,7 @@ private fun OverflowMenu(
                 onClick = { open = false; action() },
                 contentPadding = PaddingValues(horizontal = 16.dp),
             )
-            item("Idea web", { Icon(Icons.Default.Share, null) }, action = onWeb)
-            item("Sweep old notes", { Icon(Icons.Default.DateRange, null) }, trailing = sweepCount.takeIf { it > 0 }?.toString(), action = onSweep)
-            item("Organize into folders", { Icon(painterResource(R.drawable.ic_folder), null, tint = MaterialTheme.colorScheme.tertiary) }, action = onOrganize)
-            item("Export as Markdown", { Icon(painterResource(R.drawable.shell_export), null) }, action = onExport)
-            item("Retry unprocessed", { Icon(Icons.Default.Refresh, null) }, trailing = pendingCount.takeIf { it > 0 }?.toString(), action = onRetry)
-            item("Clear completed", { Icon(painterResource(R.drawable.shell_sweep), null) }, action = onClearDone)
+            item("Sweep old notes", { Icon(painterResource(R.drawable.shell_sweep), null) }, trailing = sweepCount.takeIf { it > 0 }?.toString(), action = onSweep)
             item("Trash", { Icon(Icons.Default.Delete, null) }, trailing = trashCount.takeIf { it > 0 }?.toString(), action = onTrash)
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
             item("Settings", { Icon(Icons.Default.Settings, null) }, action = onSettings)

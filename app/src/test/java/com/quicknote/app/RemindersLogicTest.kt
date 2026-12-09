@@ -77,6 +77,33 @@ class RemindersLogicTest {
         assertEquals(listOf("just said", "recap", "untimed today", "late"), picked)
     }
 
+    @Test fun pinnedNotesLeadNowWithoutUsingItsPlaces() {
+        val t = ms(now)
+        val today = now.toLocalDate()
+        fun n(title: String, date: String? = null, pinned: Boolean = false, done: Boolean = false) =
+            Note(rawText = title, title = title, dueDate = date, pinned = pinned, done = done, state = ProcessState.PROCESSED)
+        val list = listOf(
+            n("a", "2026-03-10"), n("b", "2026-03-10"), n("c", "2026-03-10"), n("d", "2026-03-10"),
+            n("pinned idea", pinned = true), n("pinned but done", pinned = true, done = true),
+        )
+        val picked = NotesViewModel.pickNow(list, t, today).map { it.displayTitle }
+        assertEquals("pinned idea", picked.first())
+        assertEquals(1 + NotesViewModel.NOW_MAX, picked.size)
+        assertFalse("pinned but done" in picked)
+        // In the full list, pinned open notes come before everything else that is open.
+        assertEquals("pinned idea", NotesViewModel.sorted(list).first().displayTitle)
+    }
+
+    @Test fun searchCanBeLimitedToOneFolder() {
+        val home = Note(rawText = "x", folder = "Home")
+        val work = Note(rawText = "y", folder = "Work")
+        val f = SearchFilters(folder = "home")
+        assertTrue(f.matches(home))
+        assertFalse(f.matches(work))
+        assertFalse(f.matches(Note(rawText = "z")))
+        assertEquals(1, f.count)
+    }
+
     @Test fun sweepFindsOldUndatedNotesOnly() {
         val t = ms(now)
         val day = 24L * 60 * 60 * 1000

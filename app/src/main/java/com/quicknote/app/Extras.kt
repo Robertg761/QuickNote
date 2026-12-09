@@ -225,13 +225,6 @@ private fun layoutWeb(notes: List<Note>): WebLayout {
     return WebLayout(keep, pos, edges, degree)
 }
 
-private val folderPalette = listOf(
-    Color(0xFF5B57D6), Color(0xFF1E9E78), Color(0xFFD9822B), Color(0xFFC7498F), Color(0xFF2F8FCB), Color(0xFF8A6FD1),
-)
-
-private fun folderColor(folder: String?, fallback: Color): Color =
-    if (folder == null) fallback else folderPalette[(folder.lowercase().hashCode() and 0x7fffffff) % folderPalette.size]
-
 @Composable
 fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -268,6 +261,7 @@ fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) 
                     }
                 } else {
                     val outline = scheme.outline
+                    val folderStyles = LocalFolderStyles.current
                     val primary = scheme.primary
                     val surface = scheme.background
                     Canvas(
@@ -319,7 +313,7 @@ fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) 
                             val radius = (6f + min(deg, 6) * 1.3f).dp.toPx()
                             val isSel = n.id == sel
                             val near = isSel || n.id in neighbours
-                            val base = folderColor(n.folder, outline)
+                            val base = n.folder?.let { folderColorOf(it, folderStyles) } ?: outline
                             val color = if (sel != null && !near) base.copy(alpha = 0.3f) else if (n.done) base.copy(alpha = 0.55f) else base
                             drawCircle(surface, radius + 2.dp.toPx(), p)
                             drawCircle(color, radius, p)

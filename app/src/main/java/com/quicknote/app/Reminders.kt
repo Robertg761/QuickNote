@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 object Reminders {
     const val CHANNEL = "reminders"
     const val CHANNEL_MORNING = "morning"
+    const val CHANNEL_PINNED = "pinned"
     private const val ACTION_FIRE = "com.quicknote.app.REMINDER_FIRE"
     const val ACTION_DONE = "com.quicknote.app.REMINDER_DONE"
     const val ACTION_SNOOZE = "com.quicknote.app.REMINDER_SNOOZE"
@@ -87,6 +88,13 @@ object Reminders {
                 }
             )
         }
+        if (nm.getNotificationChannel(CHANNEL_PINNED) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_PINNED, "Pinned notes", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Notes you chose to keep in your notifications until they are done"
+                }
+            )
+        }
         if (nm.getNotificationChannel(CHANNEL_MORNING) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_MORNING, "Morning nudge", NotificationManager.IMPORTANCE_DEFAULT).apply {
@@ -102,6 +110,41 @@ object Reminders {
         val (label, at) = if (now.isBefore(evening.minusHours(1))) "This evening" to evening
         else "Tomorrow 9 AM" to now.toLocalDate().plusDays(1).atTime(9, 0)
         return label to at.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+
+    // ---- Pinned notes kept in the notification shade -------------------------------------------
+
+    private const val PIN_TAG = "pin"
+
+    /**
+     * Shows one quiet, lasting notification for each open note that is pinned "in notifications",
+     * and removes the ones that no longer apply. Safe to call as often as notes change.
+     */
+    fun syncPinned(ctx: Context, notes: List<Note>) {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        val wanted = notes.filter { it.inShade && it.pinned && !it.done && !it.inTrash }
+        val wantedIds = wanted.map { notificationId(it.id) }.toSet()
+        runCatching {
+            nm.activeNotifications.filter { it.tag == PIN_TAG && it.id !in wantedIds }.forEach { nm.cancel(PIN_TAG, it.id) }
+        }
+        if (wanted.isEmpty() || !canNotify(ctx)) return
+        ensureChannel(ctx)
+        wanted.forEach { n ->
+            val body = n.displayBody.trim().takeIf { it.isNotEmpty() && it != n.displayTitle.trim() }
+            val notif = NotificationCompat.Builder(ctx, CHANNEL_PINNED)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(n.displayTitle)
+                .setContentText(body ?: "Pinned note")
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body ?: "Pinned note"))
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setContentIntent(openApp(ctx, notificationId(n.id), n.id))
+                .addAction(0, "Done", pending(ctx, ACTION_DONE, n.id))
+                .build()
+            runCatching { nm.notify(PIN_TAG, notificationId(n.id), notif) }
+        }
     }
 
     private fun openApp(ctx: Context, requestCode: Int, noteId: String?): PendingIntent =
@@ -162,8 +205,11 @@ object Reminders {
                 return // nothing changed on disk
             }
             ACTION_DONE -> {
-                store.update { list -> list.map { if (it.id == noteId) it.copy(done = true, doneAt = now) else it } }
+                val updated = store.update { list ->
+                    list.map { if (it.id == noteId) it.copy(done = true, doneAt = now, pinned = false, inShade = false) else it }
+                }
                 cancel(ctx, noteId)
+                syncPinned(ctx, updated)
             }
             ACTION_SNOOZE -> snooze(ctx, store, noteId, now + SNOOZE_MS)
             ACTION_SNOOZE_LATER -> {
@@ -259,8 +305,10 @@ class ReminderBootReceiver : BroadcastReceiver() {
         Thread {
             try {
                 val ctx = context.applicationContext
-                Reminders.rescheduleAll(ctx, NoteStore(ctx).load())
+                val notes = NoteStore(ctx).load()
+                Reminders.rescheduleAll(ctx, notes)
                 Reminders.scheduleMorning(ctx)
+                Reminders.syncPinned(ctx, notes)
             } finally { pending.finish() }
         }.start()
     }

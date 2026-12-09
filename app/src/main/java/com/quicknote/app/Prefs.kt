@@ -84,5 +84,31 @@ class Prefs(context: Context) {
             v.forEach { put(org.json.JSONObject().put("keyword", it.keyword).put("folder", it.folder)) }
         }.toString()).apply()
 
+    /** A colour and an optional emoji per folder, keyed by the folder's lowercase name. */
+    var folderStyles: Map<String, FolderStyle>
+        get() = runCatching {
+            val o = org.json.JSONObject(sp.getString("folder_styles", "{}") ?: "{}")
+            o.keys().asSequence().associateWith { k ->
+                val v = o.getJSONObject(k)
+                FolderStyle(
+                    color = if (v.isNull("color") || !v.has("color")) null else v.optInt("color"),
+                    emoji = if (v.isNull("emoji")) null else v.optString("emoji").ifBlank { null },
+                )
+            }
+        }.getOrDefault(emptyMap())
+        set(v) = sp.edit().putString("folder_styles", org.json.JSONObject().apply {
+            v.forEach { (k, s) ->
+                put(k, org.json.JSONObject().put("color", s.color ?: org.json.JSONObject.NULL).put("emoji", s.emoji ?: org.json.JSONObject.NULL))
+            }
+        }.toString()).apply()
+
+    /** The last few things searched for, newest first. */
+    var recentSearches: List<String>
+        get() = runCatching {
+            val a = org.json.JSONArray(sp.getString("recent_searches", "[]"))
+            (0 until a.length()).map { a.getString(it) }
+        }.getOrDefault(emptyList())
+        set(v) = sp.edit().putString("recent_searches", org.json.JSONArray(v.take(6)).toString()).apply()
+
     companion object { const val DEFAULT_MODEL = "claude-haiku-5-5" }
 }

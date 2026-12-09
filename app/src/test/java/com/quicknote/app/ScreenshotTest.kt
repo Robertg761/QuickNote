@@ -58,7 +58,7 @@ class ScreenshotTest {
                 dueDate = d(1), folder = "Home", links = listOf("2"), state = ProcessState.PROCESSED),
             Note(id = "5", createdAt = now - 5_000_000, rawText = "app idea", title = "Widget that shows today's notes",
                 body = "Home-screen widget with the next three things due.", priority = Priority.MEDIUM, category = "idea",
-                folder = "App ideas", tags = listOf("quicknote", "android", "widget"), state = ProcessState.PROCESSED),
+                folder = "App ideas", tags = listOf("quicknote", "android", "widget"), pinned = true, state = ProcessState.PROCESSED),
             Note(id = "6", createdAt = now - 4_000_000, rawText = "book", title = "Read “The Design of Everyday Things”",
                 priority = Priority.LOW, category = "note", tags = listOf("quicknote"), state = ProcessState.PROCESSED),
             Note(id = "8", createdAt = now - 2_000_000, rawText = "visa", title = "Check visa rules for Japan",
@@ -74,6 +74,8 @@ class ScreenshotTest {
             .putString("api_key", "sk-ant-demo")
             .putBoolean("auto_calendar", false)
             .putString("folders", JSONArray(listOf("Work", "Home", "App ideas")).toString())
+            .putString("folder_styles", """{"app ideas":{"color":4,"emoji":"💡"},"work":{"color":1,"emoji":null}}""")
+            .putString("recent_searches", JSONArray(listOf("passport", "#widget")).toString())
             .putString("theme_mode", if (dark) "DARK" else "LIGHT")
             .commit()
         Appearance.loaded = false
@@ -144,6 +146,31 @@ class ScreenshotTest {
         shot("11_reminder_dialog")
     }
 
+    @Test fun menu() {
+        launch()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        shot("12_menu")
+    }
+
+    @Test fun folder_colours() {
+        launch()
+        compose.onAllNodesWithText("All notes")[1].performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithContentDescription("Folder options for Home").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        shot("13_folder_colours")
+    }
+
+    @Test fun pin_note() {
+        launch()
+        compose.onNodeWithText("Call the dentist").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithText("More").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        shot("14_note_more")
+    }
+
     @Test fun all_notes() {
         launch()
         compose.onNodeWithText("All").performClick()
@@ -153,8 +180,6 @@ class ScreenshotTest {
 
     @Test fun idea_web() {
         launch()
-        compose.onNodeWithContentDescription("More").performClick()
-        compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("Idea web").performClick()
         compose.mainClock.advanceTimeBy(1000)
         shot("9_idea_web")

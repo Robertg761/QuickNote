@@ -143,6 +143,7 @@ fun dueLabel(n: Note): String? {
 // ---------------------------------------------------------------------------------------------
 
 private enum class Section(val title: String) {
+    PINNED("Pinned"),
     INBOX("Just captured"),
     OVERDUE("Carried over"),
     TODAY("Today"),
@@ -156,6 +157,7 @@ private enum class Section(val title: String) {
 
 private fun sectionOf(n: Note, today: LocalDate): Section {
     if (n.done) return Section.DONE
+    if (n.pinned) return Section.PINNED
     // Brand-new captures that Claude hasn't organized yet (re-runs of organized notes stay put).
     if (n.state != ProcessState.PROCESSED && n.title.isBlank()) return Section.INBOX
     // Past its time today, or a reminder that went off and was never answered.
@@ -411,7 +413,17 @@ private fun EmptyState(title: String, body: String, modifier: Modifier = Modifie
 @Composable
 private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder: Boolean, modifier: Modifier = Modifier, openNow: Boolean = false) {
     val haptics = LocalHapticFeedback.current
-    var deleted by remember { mutableStateOf(false) }
+    // Swiping left offers a new day instead of deleting: a slip of the thumb never loses a note.
+    var moving by remember { mutableStateOf(false) }
+    if (moving) {
+        MoveLaterSheet(
+            title = n.displayTitle,
+            hasDate = n.dueDate != null || n.reminderAt != null,
+            onPick = { days -> moving = false; vm.reschedule(n.id, days) },
+            onNoDate = { moving = false; vm.unschedule(n.id) },
+            onDismiss = { moving = false },
+        )
+    }
     val state = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             when (value) {
@@ -421,12 +433,9 @@ private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showF
                     false // snap back; the note moves to its new section
                 }
                 SwipeToDismissBoxValue.EndToStart -> {
-                    if (!deleted) {
-                        deleted = true
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        vm.delete(n.id) // shell shows an Undo snackbar
-                    }
-                    true
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    moving = true
+                    false // snap back; the sheet asks when
                 }
                 SwipeToDismissBoxValue.Settled -> true
             }
@@ -437,6 +446,7 @@ private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showF
     SwipeToDismissBox(
         state = state,
         modifier = modifier,
+        enableDismissFromEndToStart = !n.done,
         backgroundContent = { SwipeBackground(state.dismissDirection, state.targetValue, n.done, shape) },
     ) {
         NoteItem(n, vm, onEdit, showFolder, openNow)
@@ -454,13 +464,13 @@ private fun SwipeBackground(
     val bg by animateColorAsState(
         when (direction) {
             SwipeToDismissBoxValue.StartToEnd -> cs.primaryContainer
-            SwipeToDismissBoxValue.EndToStart -> cs.errorContainer
+            SwipeToDismissBoxValue.EndToStart -> cs.tertiaryContainer
             SwipeToDismissBoxValue.Settled -> Color.Transparent
         },
         tween(150), label = "swipeBg",
     )
     val fg = when (direction) {
-        SwipeToDismissBoxValue.EndToStart -> cs.onErrorContainer
+        SwipeToDismissBoxValue.EndToStart -> cs.onTertiaryContainer
         else -> cs.onPrimaryContainer
     }
     val armed = target != SwipeToDismissBoxValue.Settled
@@ -470,21 +480,21 @@ private fun SwipeBackground(
         contentAlignment = if (direction == SwipeToDismissBoxValue.EndToStart) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         if (direction != SwipeToDismissBoxValue.Settled) {
-            val isDelete = direction == SwipeToDismissBoxValue.EndToStart
+            val isLater = direction == SwipeToDismissBoxValue.EndToStart
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isDelete) {
-                    Text("Delete", style = MaterialTheme.typography.labelLarge, color = fg)
+                if (isLater) {
+                    Text("Later", style = MaterialTheme.typography.labelLarge, color = fg)
                     Spacer(Modifier.width(8.dp))
                 }
                 Icon(
                     when {
-                        isDelete -> Icons.Rounded.Delete
-                        done -> Icons.Rounded.Refresh
-                        else -> Icons.Rounded.Check
+                        isLater -> painterResource(R.drawable.list_ic_schedule)
+                        done -> rememberVectorPainter(Icons.Rounded.Refresh)
+                        else -> rememberVectorPainter(Icons.Rounded.Check)
                     },
-                    null, tint = fg, modifier = Modifier.scale(iconScale),
+                    null, tint = fg, modifier = Modifier.size(24.dp).scale(iconScale),
                 )
-                if (!isDelete) {
+                if (!isLater) {
                     Spacer(Modifier.width(8.dp))
                     Text(if (done) "Reopen" else "Complete", style = MaterialTheme.typography.labelLarge, color = fg)
                 }
@@ -597,13 +607,13 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
     }
 }
 
-/** Round checkbox. High-priority notes get a red ring; everything else stays neutral to keep the list calm. */
+/** Round checkbox. High-priority notes get a slightly bolder ring, never a red one, to keep the list calm. */
 @Composable
 private fun RoundCheck(checked: Boolean, high: Boolean, onToggle: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val fill by animateColorAsState(if (checked) cs.primary else Color.Transparent, tween(180), label = "checkFill")
     val border by animateColorAsState(
-        when { checked -> cs.primary; high -> HighColor; else -> cs.outline }, tween(180), label = "checkRing")
+        when { checked -> cs.primary; high -> cs.onSurfaceVariant; else -> cs.outline }, tween(180), label = "checkRing")
     val pop by animateFloatAsState(if (checked) 1f else 0f, Motion.pop(), label = "checkPop")
     // A ring ripples out when something gets ticked off: a small, instant reward.
     val burst = remember { Animatable(1f) }
@@ -635,7 +645,7 @@ private fun RoundCheck(checked: Boolean, high: Boolean, onToggle: () -> Unit) {
                 .graphicsLayer { val s = 1f + 0.12f * pop * (1f - pop) * 4f; scaleX = s; scaleY = s }
                 .clip(CircleShape)
                 .background(fill)
-                .border(if (checked) 0.dp else 1.75.dp, border, CircleShape),
+                .border(if (checked) 0.dp else if (high) 2.25.dp else 1.75.dp, border, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -657,13 +667,14 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
     val due = dueLabel(n)
     val muted = cs.onSurfaceVariant
     val tags = n.tags.take(2)
-    val hasAny = due != null || n.reminderAt != null || (showFolder && n.folder != null) || tags.isNotEmpty()
+    val hasAny = due != null || n.reminderAt != null || (showFolder && n.folder != null) || tags.isNotEmpty() || (n.pinned && !done)
     if (!hasAny) return
     Spacer(Modifier.height(8.dp))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (n.pinned && !done) MetaItem(painterResource(R.drawable.shell_pin), "Pinned", cs.primary)
         if (due != null) {
             val dueColor = when {
                 done -> muted
@@ -678,15 +689,29 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
             )
         }
         n.reminderAt?.let { at ->
-            val upcoming = at > System.currentTimeMillis()
-            MetaItem(
-                rememberVectorPainter(Icons.Outlined.Notifications),
-                reminderLabel(at).replaceFirstChar { it.uppercase() },
-                if (done) muted else cs.tertiary,
-                contentDescription = if (upcoming || done) "Reminder" else "Missed reminder",
-            )
+            val upcoming = at > nowMs
+            val label = reminderLabel(at).replaceFirstChar { it.uppercase() }
+            if (due != null) {
+                // One time per card: the date already says when, so the reminder is just a small bell.
+                if (upcoming && !done) Icon(
+                    rememberVectorPainter(Icons.Outlined.Notifications), "Reminder $label",
+                    tint = muted, modifier = Modifier.size(14.dp).align(Alignment.CenterVertically),
+                )
+            } else {
+                MetaItem(
+                    rememberVectorPainter(Icons.Outlined.Notifications), label,
+                    if (done || upcoming) muted else cs.tertiary,
+                    contentDescription = if (upcoming || done) "Reminder" else "Missed reminder",
+                )
+            }
         }
-        if (showFolder) n.folder?.let { MetaItem(painterResource(R.drawable.ic_folder), it, muted) }
+        if (showFolder) n.folder?.let { f ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FolderMark(f, size = 14.dp)
+                Spacer(Modifier.width(4.dp))
+                Text(f, style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1)
+            }
+        }
         tags.forEach { Text("#$it", style = MaterialTheme.typography.labelMedium, color = muted.copy(alpha = 0.85f)) }
         if (n.tags.size > tags.size) Text("+${n.tags.size - tags.size}", style = MaterialTheme.typography.labelMedium, color = muted.copy(alpha = 0.7f))
     }
@@ -902,6 +927,11 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!n.done) PillAction(
+                        painterResource(R.drawable.shell_pin), if (n.pinned) "Unpin" else "Pin",
+                        tint = if (n.pinned) cs.primary else cs.onSurfaceVariant,
+                        onClick = { vm.togglePin(n.id) },
+                    )
                     PillAction(painterResource(R.drawable.ic_folder), if (n.folder == null) "Folder" else "Move", onClick = { moving = true })
                     if (n.dueLocalDate != null) {
                         if (n.calendarEventId == null) {

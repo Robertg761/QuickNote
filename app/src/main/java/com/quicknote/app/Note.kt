@@ -40,6 +40,10 @@ data class Note(
     val reviewedAt: Long? = null,
     /** Ids of related notes picked by the cleanup step. Links read both ways. */
     val links: List<String> = emptyList(),
+    /** Kept at the top of Now until it is done or unpinned. */
+    val pinned: Boolean = false,
+    /** Also shown as a quiet, lasting notification while it is pinned. */
+    val inShade: Boolean = false,
 ) {
     val displayTitle: String get() = title.ifBlank { rawText.lineSequence().first().take(80) }
     val displayBody: String get() = body.ifBlank { rawText }
@@ -62,6 +66,7 @@ data class Note(
         put("doneAt", doneAt ?: JSONObject.NULL)
         put("reviewedAt", reviewedAt ?: JSONObject.NULL)
         put("links", JSONArray(links))
+        put("pinned", pinned); put("inShade", inShade)
     }
 
     val inTrash: Boolean get() = deletedAt != null
@@ -109,6 +114,8 @@ data class Note(
                 doneAt = optLong("doneAt"),
                 reviewedAt = optLong("reviewedAt"),
                 links = (0 until linkArr.length()).map { linkArr.getString(it) },
+                pinned = o.optBoolean("pinned"),
+                inShade = o.optBoolean("inShade"),
             )
         }
     }

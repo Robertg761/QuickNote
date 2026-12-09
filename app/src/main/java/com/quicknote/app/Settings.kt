@@ -229,6 +229,42 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                 }
             }
 
+            // --- Your notes: the housekeeping that used to crowd the home screen's menu ---
+            val allNotes by vm.notes.collectAsStateWithLifecycle()
+            val waiting = allNotes.count { it.state != ProcessState.PROCESSED }
+            val finished = allNotes.count { it.done }
+            SectionHeader("Your notes")
+            SettingsGroup {
+                SettingsRow(
+                    icon = painterResource(R.drawable.shell_export),
+                    title = "Export as Markdown",
+                    subtitle = "Share every note as one piece of text",
+                    onClick = {
+                        ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_SUBJECT, "QuickNote export")
+                            putExtra(android.content.Intent.EXTRA_TEXT, vm.exportMarkdown())
+                        }, "Export notes"))
+                    },
+                ) {}
+                GroupDivider()
+                SettingsRow(
+                    icon = painterResource(R.drawable.shell_sweep),
+                    title = "Clear completed",
+                    subtitle = if (finished > 0) "$finished finished note${if (finished == 1) "" else "s"} will move to Trash" else "No finished notes right now",
+                    onClick = if (finished > 0) ({ vm.clearDone() }) else null,
+                ) {}
+                if (waiting > 0) {
+                    GroupDivider()
+                    SettingsRow(
+                        icon = rememberVectorPainter(Icons.Default.Refresh),
+                        title = "Retry tidying",
+                        subtitle = "$waiting note${if (waiting == 1) " is" else "s are"} still waiting to be cleaned up and filed",
+                        onClick = { vm.processPending() },
+                    ) {}
+                }
+            }
+
             // --- App updates ---
             val updater = remember { AppUpdater.get(ctx) }
             val updates by updater.state.collectAsStateWithLifecycle()
