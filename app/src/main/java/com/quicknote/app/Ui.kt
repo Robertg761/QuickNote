@@ -94,6 +94,9 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
         } else snackbar.showSnackbar(m)
     }
 
+    // Icons and text outside a Surface default to black, so set the page's content color once here
+    // (otherwise top-bar icons vanish in dark mode).
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // Settings slides over the home screen, which recedes a little underneath for a sense of depth.
         AnimatedContent(
@@ -119,6 +122,7 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding()
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (showSettings) 8.dp else 84.dp),
         ) { data -> QuickSnackbar(data) }
+    }
     }
 
     if (updateSheet && updates.available != null) UpdateSheet(updater, onDismiss = { updater.hideSheet() })
