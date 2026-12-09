@@ -15,7 +15,7 @@ android {
         versionCode = 4
         versionName = "1.3"
         // Public repo whose GitHub Releases the in-app updater checks (see update/AppUpdater.kt).
-        buildConfigField("String", "UPDATE_REPO", "\"Robertg761/QuickNote-releases\"")
+        buildConfigField("String", "UPDATE_REPO", "\"Robertg761/QuickNote\"")
     }
 
     // The release key is not in the repo. CI builds an unsigned APK, which is signed afterwards
