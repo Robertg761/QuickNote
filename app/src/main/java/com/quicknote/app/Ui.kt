@@ -188,6 +188,9 @@ private fun HomeScreen(
     var showWeb by remember { mutableStateOf(false) }
     val trash by vm.trash.collectAsStateWithLifecycle()
 
+    // Each view starts from its top.
+    LaunchedEffect(filter) { runCatching { listState.scrollToItem(0) } }
+
     // A tapped reminder: show every note so the one it was about can be scrolled to and opened.
     val openNoteId by activity.openNoteRequest
     LaunchedEffect(openNoteId) {

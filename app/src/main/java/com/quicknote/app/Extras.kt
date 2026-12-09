@@ -192,8 +192,8 @@ private fun layoutWeb(notes: List<Note>): WebLayout {
             dx[j] += ex / d * f; dy[j] += ey / d * f
         }
         for (i in 0 until count) {
-            dx[i] -= x[i] * 0.06f // a gentle pull to the middle keeps separate clusters on screen
-            dy[i] -= y[i] * 0.06f
+            dx[i] -= x[i] * 0.5f // a pull to the middle keeps separate clusters close enough to read
+            dy[i] -= y[i] * 0.5f
             val d = max(sqrt(dx[i] * dx[i] + dy[i] * dy[i]), 0.0001f)
             val step = min(d, temp)
             x[i] += dx[i] / d * step
