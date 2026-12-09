@@ -12,8 +12,8 @@ android {
         applicationId = "com.quicknote.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
         // Public repo whose GitHub Releases the in-app updater checks (see update/AppUpdater.kt).
         buildConfigField("String", "UPDATE_REPO", "\"Robertg761/QuickNote\"")
     }
@@ -43,6 +43,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
     lint { checkReleaseBuilds = false }
+    // Screenshot tests (app/src/test) render real screens on the JVM with Robolectric + Roborazzi.
+    testOptions { unitTests { isIncludeAndroidResources = true } }
     packaging {
         resources {
             excludes += setOf(
@@ -67,4 +69,20 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.anthropic:anthropic-java:3.16.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.43.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.43.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-junit-rule:1.43.1")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Screenshot tests always write fresh PNGs to app/screenshots (no golden comparison).
+tasks.withType<Test>().configureEach {
+    systemProperty("roborazzi.test.record", "true")
+    maxHeapSize = "2g"
 }

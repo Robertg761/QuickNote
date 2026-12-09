@@ -3,73 +3,34 @@ package com.quicknote.app
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -77,11 +38,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -90,7 +50,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
@@ -99,25 +58,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-/** What the little status line under the text shows. */
-private sealed interface CaptureStatus {
-    data object Idle : CaptureStatus
-    data object Typing : CaptureStatus
-    data object Listening : CaptureStatus
-    data object Saved : CaptureStatus
-    data class Problem(val message: String) : CaptureStatus
+/** A short-lived note that floats just above the composer. */
+private sealed interface Notice {
+    data object Saved : Notice
+    data class Problem(val message: String) : Notice
 }
+
+/** What the round button at the end of the composer does right now. */
+private enum class MainAction { MIC, STOP, SEND }
 
 private const val WAVE_BARS = 32
 
 /**
- * The hero capture surface at the top of the main screen: a borderless text area plus a large mic.
- * Talk or type; Save (or auto-save after voice) hands the text to [NotesViewModel.addNote].
- *
- * The card applies its own outer padding (16dp horizontal, 8dp vertical) so the shell can place it directly.
+ * The floating capture bar docked at the bottom of the home screen: a pill with a text field and a
+ * round action button that morphs between mic, stop and send. It grows as you type, shows a live
+ * waveform while listening, and confirms saves with a small notice that floats above it.
  */
 @Composable
-fun CaptureCard(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Modifier) {
+fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Modifier) {
     val ctx = activity
     val haptics = LocalHapticFeedback.current
     var text by rememberSaveable { mutableStateOf("") }
@@ -126,15 +84,13 @@ fun CaptureCard(vm: NotesViewModel, activity: MainActivity, modifier: Modifier =
     var focused by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
 
-    // Voice level: rolling history for the waveform plus the latest value for the mic rings.
+    // Voice level: rolling history for the waveform plus the latest value for the button halo.
     val levels = remember { mutableStateListOf<Float>() }
     var level by remember { mutableFloatStateOf(0f) }
 
-    // Transient inline notices (save confirmation, speech errors) replace Toasts.
-    var savedTick by remember { mutableIntStateOf(0) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    var problemTick by remember { mutableIntStateOf(0) }
-    fun showProblem(msg: String) { problem = msg; problemTick++ }
+    var notice by remember { mutableStateOf<Notice?>(null) }
+    var noticeTick by remember { mutableIntStateOf(0) }
+    fun show(n: Notice) { notice = n; noticeTick++ }
 
     // Ghost of the just-saved text that lifts and fades away.
     var ghost by remember { mutableStateOf<String?>(null) }
@@ -144,13 +100,12 @@ fun CaptureCard(vm: NotesViewModel, activity: MainActivity, modifier: Modifier =
 
     fun submit() {
         if (text.isBlank()) return
-        if (listening) speech.stop()
+        if (listening) speech.cancel()
         vm.addNote(text)
         ghost = text
         text = ""
         prefix = ""
-        problem = null
-        savedTick++
+        show(Notice.Saved)
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         if (focused) runCatching { focus.requestFocus() }
     }
@@ -159,15 +114,16 @@ fun CaptureCard(vm: NotesViewModel, activity: MainActivity, modifier: Modifier =
         SpeechInput(
             ctx,
             onPartial = { p -> text = (prefix + " " + p).trim() },
-            onFinal = { f ->
-                if (f.isNotBlank()) text = (prefix + " " + f).trim()
-                if (vm.prefs.autoSaveVoice && f.isNotBlank()) submit()
+            // Each finished phrase is committed and listening carries on until you tap stop.
+            onSegment = { f -> prefix = (prefix + " " + f).trim(); text = prefix },
+            onSessionEnd = {
+                if (vm.prefs.autoSaveVoice && text.isNotBlank()) submit()
             },
             onListeningChanged = { on ->
                 listening = on
-                if (on) { levels.clear(); problem = null }
+                if (on) { levels.clear(); if (notice is Notice.Problem) notice = null }
             },
-            onError = { showProblem(it) },
+            onError = { show(Notice.Problem(it)) },
             onLevel = { l ->
                 level = l
                 levels.add(l)
@@ -175,17 +131,17 @@ fun CaptureCard(vm: NotesViewModel, activity: MainActivity, modifier: Modifier =
             },
         )
     }
-    DisposableEffect(Unit) { onDispose { speech.stop() } }
+    DisposableEffect(Unit) { onDispose { speech.cancel() } }
 
     fun startVoice() { prefix = text; speech.start() }
 
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) startVoice() else showProblem("Microphone permission is needed for voice notes")
+        if (ok) startVoice() else show(Notice.Problem("Microphone permission is needed for voice notes"))
     }
     fun onMic() {
         when {
             listening -> speech.stop()
-            !speech.isAvailable() -> showProblem("No speech recognizer on this device")
+            !speech.isAvailable() -> show(Notice.Problem("No speech recognizer on this device"))
             activity.hasMic() -> startVoice()
             else -> micPerm.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -199,219 +155,216 @@ fun CaptureCard(vm: NotesViewModel, activity: MainActivity, modifier: Modifier =
     LaunchedEffect(ghost) {
         if (ghost != null) {
             ghostAnim.snapTo(0f)
-            ghostAnim.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+            ghostAnim.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
             ghost = null
         }
     }
-    var showSaved by remember { mutableStateOf(false) }
-    LaunchedEffect(savedTick) { if (savedTick > 0) { showSaved = true; delay(2200); showSaved = false } }
-    LaunchedEffect(problemTick) { if (problemTick > 0) { delay(3500); problem = null } }
-
-    val status: CaptureStatus = when {
-        listening -> CaptureStatus.Listening
-        problem != null -> CaptureStatus.Problem(problem!!)
-        showSaved && text.isEmpty() -> CaptureStatus.Saved
-        text.isNotBlank() -> CaptureStatus.Typing
-        else -> CaptureStatus.Idle
+    LaunchedEffect(noticeTick) {
+        if (noticeTick > 0) { delay(if (notice is Notice.Problem) 3500L else 2000L); notice = null }
     }
 
     val scheme = MaterialTheme.colorScheme
     val active = focused || listening || text.isNotEmpty()
-    val container by animateColorAsState(
-        if (active) scheme.surfaceContainerHigh else scheme.surfaceContainer, tween(220), label = "container")
+    val elevation by animateDpAsState(if (active) 14.dp else 6.dp, Motion.soft(), label = "lift")
+    val border by animateColorAsState(
+        if (listening) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant, tween(220), label = "border")
 
-    val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 26.sp, color = scheme.onSurface)
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 24.sp, color = scheme.onSurface)
     // While a phrase is still being recognized, its not-yet-final words are shown dimmed.
     val committedLen = if (listening) prefix.trim().length.coerceAtMost(text.length) else text.length
     val partialColor = scheme.onSurfaceVariant.copy(alpha = 0.75f)
     val transform = remember(committedLen, partialColor) { PartialTranscriptTransformation(committedLen, partialColor) }
+    val action = when {
+        listening -> MainAction.STOP
+        text.isNotBlank() -> MainAction.SEND
+        else -> MainAction.MIC
+    }
 
-    Surface(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = container,
-    ) {
-        Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 10.dp).animateContentSize(tween(220))) {
-            Box(Modifier.padding(end = 8.dp)) {
-                BasicTextField(
-                    value = text,
-                    onValueChange = { text = it; if (problem != null) problem = null },
-                    textStyle = textStyle,
-                    cursorBrush = SolidColor(scheme.primary),
-                    visualTransformation = transform,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp, max = 220.dp)
-                        .focusRequester(focus)
-                        .onFocusChanged { focused = it.isFocused },
-                    decorationBox = { inner ->
-                        Box {
-                            if (text.isEmpty() && ghost == null) {
-                                Text(
-                                    if (listening) "Listening…" else "What's on your mind?",
-                                    style = textStyle.copy(color = scheme.onSurfaceVariant.copy(alpha = 0.7f)),
-                                )
-                            }
-                            inner()
+    Column(modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        AnimatedContent(
+            targetState = notice,
+            transitionSpec = {
+                (fadeIn(tween(180)) + slideInVertically(Motion.placement) { it } + scaleIn(Motion.pop(), initialScale = 0.85f)) togetherWith
+                    (fadeOut(tween(160)) + slideOutVertically(tween(200)) { -it / 2 })
+            },
+            contentAlignment = Alignment.BottomCenter,
+            label = "notice",
+        ) { n ->
+            if (n != null) NoticeChip(n, Modifier.padding(bottom = 8.dp)) else Spacer(Modifier.height(0.dp))
+        }
+
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = scheme.surfaceContainerLowest,
+            shadowElevation = elevation,
+            border = BorderStroke(1.dp, border),
+            modifier = Modifier.fillMaxWidth().widthIn(max = 640.dp),
+        ) {
+            Column(Modifier.animateContentSize(Motion.size)) {
+                AnimatedVisibility(
+                    visible = listening,
+                    enter = fadeIn(tween(200)) + expandVertically(Motion.size),
+                    exit = fadeOut(tween(150)) + shrinkVertically(Motion.size),
+                ) {
+                    Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RecordingDot()
+                        Spacer(Modifier.width(8.dp))
+                        Text("Listening", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                        Spacer(Modifier.width(14.dp))
+                        Waveform(levels, Modifier.weight(1f).height(24.dp))
+                    }
+                }
+                Row(Modifier.padding(start = 20.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+                    Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                        BasicTextField(
+                            value = text,
+                            onValueChange = { text = it; if (notice is Notice.Problem) notice = null },
+                            textStyle = textStyle,
+                            cursorBrush = SolidColor(scheme.primary),
+                            visualTransformation = transform,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 24.dp, max = 168.dp)
+                                .focusRequester(focus)
+                                .onFocusChanged { focused = it.isFocused },
+                            decorationBox = { inner ->
+                                Box {
+                                    if (text.isEmpty() && ghost == null) {
+                                        Text(
+                                            if (listening) "Listening…" else "Capture a thought…",
+                                            style = textStyle.copy(color = scheme.onSurfaceVariant.copy(alpha = 0.8f)),
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                        ghost?.let { g ->
+                            val p = ghostAnim.value
+                            Text(
+                                g, style = textStyle, maxLines = 2,
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = 1f - p
+                                    translationY = -16.dp.toPx() * p
+                                    val sc = 1f - 0.06f * p
+                                    scaleX = sc; scaleY = sc
+                                    transformOrigin = TransformOrigin(0f, 0f)
+                                },
+                            )
                         }
-                    },
-                )
-                ghost?.let { g ->
-                    val p = ghostAnim.value
-                    val lift = with(LocalDensity.current) { 20.dp.toPx() }
-                    Text(
-                        g, style = textStyle, maxLines = 4,
-                        modifier = Modifier.graphicsLayer {
-                            alpha = 1f - p
-                            translationY = -lift * p
-                            val s = 1f - 0.06f * p
-                            scaleX = s; scaleY = s
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                        },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MicButton(listening = listening, level = level, onClick = { onMic() })
-                Spacer(Modifier.width(4.dp))
-                Box(Modifier.weight(1f).height(40.dp), contentAlignment = Alignment.CenterStart) {
-                    StatusLine(status, levels)
-                }
-                AnimatedVisibility(
-                    visible = text.isNotEmpty() && !listening,
-                    enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.8f),
-                    exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.8f),
-                ) {
-                    IconButton(onClick = { text = ""; prefix = "" }) {
-                        Icon(Icons.Default.Close, "Clear", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
-                }
-                AnimatedVisibility(
-                    visible = text.isNotBlank(),
-                    enter = fadeIn(tween(180)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.6f),
-                    exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.6f),
-                ) {
-                    Button(
-                        onClick = { submit() },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(start = 16.dp, end = 18.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary),
-                        modifier = Modifier.height(44.dp),
+                    // Secondary controls appear only once there is something to act on.
+                    AnimatedVisibility(
+                        visible = text.isNotEmpty() && !listening,
+                        enter = fadeIn(tween(150)) + scaleIn(Motion.pop(), initialScale = 0.6f),
+                        exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.6f),
                     ) {
-                        Icon(painterResource(R.drawable.capture_arrow_up), null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Save", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Row {
+                            IconButton(onClick = { text = ""; prefix = "" }) {
+                                Icon(Icons.Default.Close, "Clear", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(onClick = { onMic() }) {
+                                Icon(painterResource(R.drawable.ic_mic), "Add by voice", tint = scheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                            }
+                        }
                     }
+                    ComposerButton(action, if (listening) level else 0f, onClick = { if (action == MainAction.SEND) submit() else onMic() })
                 }
             }
         }
     }
 }
 
-/** Large round mic. While listening it turns into a stop button wrapped in rings that breathe with your voice. */
+/** Round button that morphs between mic, stop and send, with a halo that breathes with your voice. */
 @Composable
-private fun MicButton(listening: Boolean, level: Float, onClick: () -> Unit) {
+private fun ComposerButton(action: MainAction, level: Float, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(if (pressed) 0.92f else 1f, tween(120), label = "press")
-    val voice by animateFloatAsState(if (listening) level else 0f, tween(110, easing = LinearEasing), label = "voice")
-    val ringsAlpha by animateFloatAsState(if (listening) 1f else 0f, tween(250), label = "rings")
+    val voice by animateFloatAsState(level, tween(110, easing = LinearEasing), label = "voice")
+    val listening = action == MainAction.STOP
+    val haloAlpha by animateFloatAsState(if (listening) 1f else 0f, tween(250), label = "halo")
+    // The ring only pulses while listening, so an idle composer never keeps the frame clock busy.
+    val phase = remember { Animatable(0f) }
+    LaunchedEffect(listening) {
+        if (listening) while (true) { phase.snapTo(0f); phase.animateTo(1f, tween(1600, easing = LinearEasing)) }
+        else phase.snapTo(0f)
+    }
 
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val phase by pulse.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "phase")
-
-    val bg by animateColorAsState(if (listening) scheme.primary else scheme.primaryContainer, tween(200), label = "micBg")
-    val fg by animateColorAsState(if (listening) scheme.onPrimary else scheme.onPrimaryContainer, tween(200), label = "micFg")
+    val bg by animateColorAsState(if (action == MainAction.MIC) scheme.primaryContainer else scheme.primary, tween(200), label = "btnBg")
+    val fg by animateColorAsState(if (action == MainAction.MIC) scheme.onPrimaryContainer else scheme.onPrimary, tween(200), label = "btnFg")
     val ring = scheme.primary
 
     Box(
         Modifier
-            .size(76.dp)
+            .size(48.dp)
             .drawBehind {
-                if (ringsAlpha <= 0.01f) return@drawBehind
-                val base = 26.dp.toPx()
-                val maxExtra = size.minDimension / 2f - base
-                // Soft halo that follows loudness.
-                drawCircle(ring.copy(alpha = 0.16f * ringsAlpha), radius = base + maxExtra * (0.25f + 0.75f * voice))
-                // Two expanding rings, staggered, that fade as they grow.
-                for (i in 0..1) {
-                    val t = (phase + i * 0.5f) % 1f
-                    drawCircle(
-                        ring.copy(alpha = (1f - t) * 0.35f * ringsAlpha),
-                        radius = base + maxExtra * t,
-                        style = Stroke(width = 1.5.dp.toPx()),
-                    )
-                }
-            },
+                if (haloAlpha <= 0.01f) return@drawBehind
+                val base = 22.dp.toPx()
+                drawCircle(ring.copy(alpha = 0.18f * haloAlpha), radius = base + 6.dp.toPx() * (0.3f + 0.7f * voice))
+                val t = phase.value
+                drawCircle(
+                    ring.copy(alpha = (1f - t) * 0.35f * haloAlpha),
+                    radius = base + 8.dp.toPx() * t,
+                    style = Stroke(width = 1.5.dp.toPx()),
+                )
+            }
+            .pressScale(interaction, 0.88f),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
-                .size(52.dp)
-                .scale(pressScale * (1f + 0.06f * voice))
+                .size(44.dp)
+                .graphicsLayer { val s = 1f + 0.06f * voice; scaleX = s; scaleY = s }
                 .clip(CircleShape)
                 .background(bg)
-                .clickable(interactionSource = interaction, indication = androidx.compose.material3.ripple(), role = Role.Button) { onClick() }
-                .semantics { contentDescription = if (listening) "Stop listening" else "Start voice note" },
+                .clickable(interactionSource = interaction, indication = ripple(), role = Role.Button) { onClick() }
+                .semantics {
+                    contentDescription = when (action) {
+                        MainAction.MIC -> "Start voice note"
+                        MainAction.STOP -> "Stop listening"
+                        MainAction.SEND -> "Save note"
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Crossfade(listening, animationSpec = tween(180), label = "micIcon") { on ->
-                val icon: Painter = painterResource(if (on) R.drawable.ic_stop else R.drawable.ic_mic)
-                Icon(icon, null, tint = fg, modifier = Modifier.size(if (on) 20.dp else 26.dp))
+            AnimatedContent(
+                targetState = action,
+                transitionSpec = {
+                    (fadeIn(tween(160)) + scaleIn(Motion.pop(), initialScale = 0.4f)) togetherWith
+                        (fadeOut(tween(100)) + scaleOut(tween(120), targetScale = 0.4f))
+                },
+                label = "actionIcon",
+            ) { a ->
+                when (a) {
+                    MainAction.MIC -> Icon(painterResource(R.drawable.ic_mic), null, tint = fg, modifier = Modifier.size(22.dp))
+                    MainAction.STOP -> Icon(painterResource(R.drawable.ic_stop), null, tint = fg, modifier = Modifier.size(18.dp))
+                    MainAction.SEND -> Icon(painterResource(R.drawable.capture_arrow_up), null, tint = fg, modifier = Modifier.size(20.dp))
+                }
             }
         }
     }
 }
 
 @Composable
-private fun StatusLine(status: CaptureStatus, levels: List<Float>) {
+private fun NoticeChip(n: Notice, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val small = MaterialTheme.typography.labelLarge
-    AnimatedContent(
-        targetState = status,
-        contentKey = { it::class },
-        transitionSpec = {
-            (fadeIn(tween(200, delayMillis = 60)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
-                (fadeOut(tween(120)) + slideOutVertically(tween(150)) { -it / 3 })
-        },
-        label = "status",
-    ) { s ->
-        when (s) {
-            CaptureStatus.Idle -> Column {
-                Text("Tap to talk", style = small, color = scheme.onSurface)
-                Text("or just start typing", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            }
-            CaptureStatus.Typing -> Text(
-                "Claude will tidy and sort it", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            CaptureStatus.Listening -> Row(verticalAlignment = Alignment.CenterVertically) {
-                RecordingDot()
-                Spacer(Modifier.width(8.dp))
-                Text("Listening", style = small, color = scheme.onSurface)
-                Spacer(Modifier.width(12.dp))
-                Waveform(levels, Modifier.weight(1f).height(28.dp).padding(end = 8.dp))
-            }
-            CaptureStatus.Saved -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(22.dp).clip(CircleShape).background(scheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Default.Check, null, tint = scheme.onPrimary, modifier = Modifier.size(14.dp)) }
-                Spacer(Modifier.width(8.dp))
-                Text("Saved", style = small, color = scheme.onSurface)
-                Spacer(Modifier.width(6.dp))
-                Icon(painterResource(R.drawable.capture_sparkle), null, tint = scheme.primary, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("organizing…", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            }
-            is CaptureStatus.Problem -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Warning, null, tint = scheme.error, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(s.message, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2)
+    Surface(shape = CircleShape, color = scheme.inverseSurface, contentColor = scheme.inverseOnSurface, shadowElevation = 4.dp, modifier = modifier) {
+        Row(Modifier.padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            when (n) {
+                Notice.Saved -> {
+                    Box(Modifier.size(20.dp).clip(CircleShape).background(LowColor), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text("Saved", style = MaterialTheme.typography.labelLarge)
+                    Text("  ·  organizing", style = MaterialTheme.typography.labelLarge, color = scheme.inverseOnSurface.copy(alpha = 0.6f))
+                }
+                is Notice.Problem -> {
+                    Icon(Icons.Default.Warning, null, tint = HighColor, modifier = Modifier.size(16.dp).padding(start = 2.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(n.message, style = MaterialTheme.typography.labelLarge, maxLines = 2)
+                }
             }
         }
     }

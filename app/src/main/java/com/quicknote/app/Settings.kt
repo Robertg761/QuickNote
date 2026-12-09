@@ -28,6 +28,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quicknote.app.update.AppUpdater
 
@@ -179,7 +180,7 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
             SettingsGroup {
                 SwitchRow("Listen on open", autoVoice, icon = painterResource(R.drawable.ic_mic), subtitle = "Start listening as soon as the app opens") { autoVoice = it }
                 GroupDivider()
-                SwitchRow("Save when I stop talking", autoSave, icon = rememberVectorPainter(Icons.Default.Check), subtitle = "No need to tap Save after a voice note") { autoSave = it }
+                SwitchRow("Save when I tap stop", autoSave, icon = rememberVectorPainter(Icons.Default.Check), subtitle = "Voice keeps listening through pauses; tapping stop saves the note") { autoSave = it }
             }
 
             // --- Appearance ---
@@ -318,14 +319,16 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
 @Composable
 private fun SectionHeader(text: String) {
     Text(
-        text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 8.dp, top = 24.dp, bottom = 8.dp),
+        text.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        letterSpacing = 0.08.em,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 12.dp, top = 28.dp, bottom = 8.dp),
     )
 }
 
 @Composable
 private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
         Column(content = content)
     }
 }
@@ -338,9 +341,9 @@ private fun GroupDivider() {
 @Composable
 private fun IconBadge(icon: Painter) {
     Box(
-        Modifier.size(36.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.primaryContainer),
+        Modifier.size(36.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainer),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp)) }
+    ) { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp)) }
 }
 
 @Composable

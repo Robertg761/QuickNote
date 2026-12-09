@@ -1,0 +1,130 @@
+package com.quicknote.app
+
+import android.content.Context
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import org.json.JSONArray
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/**
+ * Renders the real app (seeded with sample notes) to PNGs in app/screenshots, so UI changes can be
+ * reviewed without a phone. Run with: ./gradlew testDebugUnitTest --tests '*ScreenshotTest*'
+ */
+@OptIn(ExperimentalRoborazziApi::class)
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
+class ScreenshotTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    private val ctx: Context get() = ApplicationProvider.getApplicationContext()
+
+    private fun seed(dark: Boolean = false) {
+        val today = LocalDate.now()
+        fun d(days: Long) = today.plusDays(days).toString()
+        val inTwoHours = LocalDateTime.now().plusHours(2).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val now = System.currentTimeMillis()
+        val notes = listOf(
+            Note(id = "1", createdAt = now - 9_000_000, rawText = "renew passport form", title = "Renew passport",
+                body = "Fill in the renewal form and book a photo.", priority = Priority.HIGH, category = "task",
+                dueDate = d(-1), folder = "Home", state = ProcessState.PROCESSED),
+            Note(id = "2", createdAt = now - 8_000_000, rawText = "call the dentist about the cleaning tomorrow morning", title = "Call the dentist",
+                body = "Ask about moving the cleaning to next week.", priority = Priority.MEDIUM, category = "task",
+                dueDate = d(0), dueTime = "10:30", folder = "Home", reminderAt = inTwoHours, state = ProcessState.PROCESSED),
+            Note(id = "3", createdAt = now - 7_000_000, rawText = "standup notes", title = "Send sprint recap",
+                body = "Summarize the release blockers for the team.", priority = Priority.HIGH, category = "task",
+                dueDate = d(0), dueTime = "16:00", calendarEventId = 42, folder = "Work", tags = listOf("team"), state = ProcessState.PROCESSED),
+            Note(id = "4", createdAt = now - 6_000_000, rawText = "groceries", title = "Groceries",
+                body = "Oat milk, lemons, coffee beans, basil", priority = Priority.LOW, category = "shopping",
+                dueDate = d(1), folder = "Home", state = ProcessState.PROCESSED),
+            Note(id = "5", createdAt = now - 5_000_000, rawText = "app idea", title = "Widget that shows today's notes",
+                body = "Home-screen widget with the next three things due.", priority = Priority.MEDIUM, category = "idea",
+                folder = "App ideas", tags = listOf("quicknote", "android", "widget"), state = ProcessState.PROCESSED),
+            Note(id = "6", createdAt = now - 4_000_000, rawText = "book", title = "Read “The Design of Everyday Things”",
+                priority = Priority.LOW, category = "note", state = ProcessState.PROCESSED),
+            Note(id = "7", createdAt = now - 3_000_000, rawText = "pay rent", title = "Pay rent", priority = Priority.MEDIUM,
+                category = "task", dueDate = d(-2), folder = "Home", done = true, state = ProcessState.PROCESSED),
+        )
+        File(ctx.filesDir, "notes.json").writeText(JSONArray().apply { notes.forEach { put(it.toJson()) } }.toString())
+        ctx.getSharedPreferences("quicknote", Context.MODE_PRIVATE).edit()
+            .putString("api_key", "sk-ant-demo")
+            .putBoolean("auto_calendar", false)
+            .putString("folders", JSONArray(listOf("Work", "Home", "App ideas")).toString())
+            .putString("theme_mode", if (dark) "DARK" else "LIGHT")
+            .commit()
+        Appearance.loaded = false
+    }
+
+    private fun launch(dark: Boolean = false) {
+        seed(dark)
+        ActivityScenario.launch(MainActivity::class.java)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+    }
+
+    private fun shot(name: String) {
+        compose.waitForIdle()
+        captureScreenRoboImage("screenshots/$name.png")
+    }
+
+    @Test fun home_light() { launch(); shot("1_home_light") }
+
+    @Test fun home_dark() { launch(dark = true); shot("2_home_dark") }
+
+    @Test fun note_expanded() {
+        launch()
+        compose.onNodeWithText("Call the dentist").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        shot("3_note_expanded")
+    }
+
+    @Test fun folder_switcher() {
+        launch()
+        compose.onAllNodesWithText("All notes")[1].performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        shot("4_folder_switcher")
+    }
+
+    @Test fun composing() {
+        launch()
+        compose.onNode(hasSetTextAction()).performTextInput("Pick up the dry cleaning tomorrow after work")
+        compose.mainClock.advanceTimeBy(800)
+        shot("5_composing")
+    }
+
+    @Test fun search() {
+        launch()
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        shot("6_search")
+    }
+
+    @Test fun settings_dark() {
+        launch(dark = true)
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Settings").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        shot("7_settings_dark")
+    }
+}
