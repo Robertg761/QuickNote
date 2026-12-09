@@ -43,6 +43,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("dynamic_color", false)
         set(v) = sp.edit().putBoolean("dynamic_color", v).apply()
 
+    /** File every new note into a folder automatically (Claude picks or creates one). */
+    var autoFolder: Boolean
+        get() = sp.getBoolean("auto_folder", true)
+        set(v) = sp.edit().putBoolean("auto_folder", v).apply()
+
     /** Folders the user created, in their chosen order (folders can also exist only on notes). */
     var folders: List<String>
         get() = runCatching {

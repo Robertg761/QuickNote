@@ -30,6 +30,8 @@ data class Note(
     val folder: String? = null,
     /** When to send a reminder notification (epoch millis), or null for none. */
     val reminderAt: Long? = null,
+    /** Claude's folder pick from the last cleanup; not saved, only used right after processing. */
+    val suggestedFolder: String? = null,
 ) {
     val displayTitle: String get() = title.ifBlank { rawText.lineSequence().first().take(80) }
     val displayBody: String get() = body.ifBlank { rawText }

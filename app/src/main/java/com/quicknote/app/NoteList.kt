@@ -350,7 +350,7 @@ private fun EmptyState(modifier: Modifier = Modifier) {
         Text("Nothing here yet", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Say or type a thought. Claude will tidy it up, sort it, and put dates on your calendar.",
+            "Say or type a thought. Claude will tidy it up, file it in a folder, and put dates on your calendar.",
             style = MaterialTheme.typography.bodyMedium,
             color = cs.onSurfaceVariant,
             textAlign = TextAlign.Center,

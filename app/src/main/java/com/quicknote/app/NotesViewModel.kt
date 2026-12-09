@@ -235,7 +235,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                     val today = LocalDate.now()
                     CalendarHelper.describe(CalendarHelper.eventsBetween(ctx, today, today.plusDays(7)))
                 } else null
-                ClaudeOrganizer(key, prefs.model).organize(note, events)
+                ClaudeOrganizer(key, prefs.model).organize(note, events, allFolders(_notes.value))
             }
             var final = organized
             if (prefs.autoCalendar && organized.wantsCalendar && organized.calendarEventId == null) {
@@ -246,12 +246,23 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             val rules = _rules.value
+            // Auto-filing: the user's own folder wins, then a keyword rule, then Claude's pick
+            // (which may be a brand-new folder).
+            val current = get(id)
+            val byRule = FolderRules.apply(final.copy(folder = current?.folder), rules).folder
+            val autoFolder = when {
+                current?.folder != null -> current?.folder
+                byRule != null -> byRule
+                prefs.autoFolder -> final.suggestedFolder?.let { createFolder(it) }
+                else -> null
+            }
             mutate { list ->
                 list.map {
-                    // Keep what the user set while Claude was working (done, folder, reminder).
-                    if (it.id == id) FolderRules.apply(final.copy(done = it.done, folder = it.folder, reminderAt = it.reminderAt), rules) else it
+                    // Keep what the user set while Claude was working (done, reminder).
+                    if (it.id == id) final.copy(done = it.done, folder = it.folder ?: autoFolder, reminderAt = it.reminderAt, suggestedFolder = null) else it
                 }
             }
+            if (current?.folder == null && byRule == null && autoFolder != null) _message.value = "Filed in $autoFolder"
         } catch (e: OrganizerException) {
             mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.FAILED, error = e.message) else it } }
         } catch (e: Exception) {
