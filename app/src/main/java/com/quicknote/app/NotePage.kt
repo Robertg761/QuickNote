@@ -2,6 +2,9 @@ package com.quicknote.app
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +43,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 
@@ -139,6 +144,13 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
     var moving by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var showWeb by remember { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf<String?>(null) }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.addPhoto(noteId, uri)
+    }
+    viewing?.let { name ->
+        PhotoViewer(name, onRemove = { viewing = null; vm.removePhoto(noteId, name) }, onDismiss = { viewing = null })
+    }
     if (reminding) ReminderDialog(n, onDismiss = { reminding = false }, onSet = { vm.setReminder(n.id, it); reminding = false }, onRepeat = { vm.setRepeat(n.id, it) })
     if (moving) MoveToFolderDialog(
         current = n.folder, folders = vm.allFolders(notes),
@@ -174,6 +186,15 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
                     Text(facts.joinToString("  ·  "), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(18.dp))
+
+                if (n.photos.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        n.photos.forEach { name ->
+                            NotePhoto(name, Modifier.size(112.dp).clip(MaterialTheme.shapes.medium), onClick = { viewing = name })
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
 
                 if (isList && !asText) {
                     val prose = remember(body) { Checklist.prose(body) }
@@ -244,6 +265,10 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
                     rememberVectorPainter(Icons.Outlined.Notifications), if (n.hasUpcomingReminder) "Reminder" else "Remind",
                     tint = if (n.hasUpcomingReminder) cs.tertiary else cs.onSurfaceVariant, onClick = { reminding = true },
                 )
+                PillAction(rememberVectorPainter(Icons.Default.Add), "Photo", onClick = {
+                    pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                })
+                if (!n.done && !busy) PillAction(painterResource(R.drawable.list_ic_sparkle), "Break it down", onClick = { saveNow(); vm.breakDown(n.id) })
                 PillAction(painterResource(R.drawable.ic_folder), if (n.folder == null) "Folder" else "Move", onClick = { moving = true })
                 if (!n.done) PillAction(
                     painterResource(R.drawable.shell_pin), if (n.pinned) "Unpin" else "Pin",
@@ -255,6 +280,21 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
                     }, "Share note"))
                 })
                 PillAction(rememberVectorPainter(Icons.Outlined.Delete), "Delete", tint = cs.error, onClick = { onClose(); vm.delete(n.id) })
+            }
+        }
+    }
+}
+
+/** One picture, as large as the screen allows, with a way to take it off the note. */
+@Composable
+private fun PhotoViewer(name: String, onRemove: () -> Unit, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            NotePhoto(name, Modifier.fillMaxSize(), targetPx = 1600, crop = false)
+            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().systemBarsPadding().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onRemove) { Text("Remove photo", color = Color.White) }
             }
         }
     }

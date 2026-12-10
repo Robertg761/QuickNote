@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 9
-        versionName = "1.8"
+        versionName = "2.0"
         // Public repo whose GitHub Releases the in-app updater checks (see update/AppUpdater.kt).
         buildConfigField("String", "UPDATE_REPO", "\"Robertg761/QuickNote\"")
     }

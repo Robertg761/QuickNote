@@ -56,7 +56,7 @@ object Repeats {
         )
         val finished = n.copy(
             id = UUID.randomUUID().toString(), done = true, doneAt = now, repeat = null,
-            reminderAt = null, reminderAuto = false, pinned = false, inShade = false,
+            reminderAt = null, reminderAuto = false, pinned = false, inShade = false, photos = emptyList(),
         )
         return moved to finished
     }

@@ -43,6 +43,21 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("dynamic_color", false)
         set(v) = sp.edit().putBoolean("dynamic_color", v).apply()
 
+    /** The accent colour theme (a Palette name). */
+    var palette: String
+        get() = sp.getString("palette", "INDIGO") ?: "INDIGO"
+        set(v) = sp.edit().putString("palette", v).apply()
+
+    /** Low-stimulation mode: muted colours and no motion. */
+    var calmMode: Boolean
+        get() = sp.getBoolean("calm_mode", false)
+        set(v) = sp.edit().putBoolean("calm_mode", v).apply()
+
+    /** Multiplies the phone's text size inside the app (0.9 to 1.3). */
+    var textScale: Float
+        get() = sp.getFloat("text_scale", 1f).coerceIn(0.8f, 1.5f)
+        set(v) = sp.edit().putFloat("text_scale", v).apply()
+
     /** Stop movement and bounce in the app's own animations. */
     var reduceMotion: Boolean
         get() = sp.getBoolean("reduce_motion", false)

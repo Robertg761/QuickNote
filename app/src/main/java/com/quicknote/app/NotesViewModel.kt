@@ -57,7 +57,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun purgeOldTrash(list: List<Note>): List<Note> {
         val cutoff = System.currentTimeMillis() - TRASH_DAYS * 24L * 60 * 60 * 1000
-        return list.filterNot { n -> n.deletedAt?.let { it < cutoff } ?: false }
+        val old = list.filter { n -> n.deletedAt?.let { it < cutoff } ?: false }
+        val pictures = old.flatMap { it.photos }
+        if (pictures.isNotEmpty()) Thread { Photos.delete(getApplication(), pictures) }.start()
+        return list - old.toSet()
     }
 
     private val _message = MutableStateFlow<String?>(null)
@@ -506,6 +509,52 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** "Break it down": asks Claude for a few small first steps and adds them to the note as a checklist. */
+    fun breakDown(id: String) {
+        val key = prefs.apiKey
+        if (key.isBlank()) { _message.value = "Breaking a task into steps needs Claude. Connect it in Settings."; return }
+        viewModelScope.launch {
+            val before = get(id) ?: return@launch
+            synchronized(inFlight) { if (!inFlight.add(id)) return@launch }
+            try {
+                // Shown as busy while Claude thinks, so the words can't be changed underneath it.
+                mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.PENDING, error = null) else it } }
+                val steps = withContext(Dispatchers.IO) { ClaudeOrganizer(key, prefs.model).breakDown(before) }
+                mutate { list ->
+                    list.map { n ->
+                        if (n.id != id) n else {
+                            val text = n.displayBody.trim().takeIf { it != n.displayTitle.trim() }.orEmpty()
+                            val added = steps.joinToString("\n") { "- [ ] $it" }
+                            n.copy(
+                                title = n.displayTitle, body = listOf(text, added).filter { it.isNotBlank() }.joinToString("\n"),
+                                category = if (n.isAction) n.category else "task",
+                                edited = true, state = ProcessState.PROCESSED, error = null,
+                            )
+                        }
+                    }
+                }
+                _message.value = if (steps.isEmpty()) "Claude had no steps to add for this one." else "Added ${steps.size} small steps"
+            } catch (e: Exception) {
+                mutate { list -> list.map { if (it.id == id) it.copy(state = before.state, error = before.error) else it } }
+                _message.value = "Couldn't break it down. " + (e.message ?: "Claude couldn't be reached.")
+            } finally {
+                synchronized(inFlight) { inFlight.remove(id) }
+            }
+        }
+    }
+
+    /** Attaches a picked picture to a note (it is copied into the app, so it stays even if the original goes). */
+    fun addPhoto(id: String, uri: android.net.Uri) = viewModelScope.launch {
+        val name = withContext(Dispatchers.IO) { Photos.import(ctx, uri) }
+        if (name == null) { _message.value = "That picture couldn't be opened."; return@launch }
+        mutate { list -> list.map { if (it.id == id) it.copy(photos = it.photos + name) else it } }
+    }
+
+    fun removePhoto(id: String, name: String) = viewModelScope.launch {
+        mutate { list -> list.map { if (it.id == id) it.copy(photos = it.photos - name) else it } }
+        withContext(Dispatchers.IO) { Photos.delete(ctx, listOf(name)) }
+    }
+
     /** Makes a note come back after it is ticked off ([repeat] null stops that). A repeating note needs a day to start from. */
     fun setRepeat(id: String, repeat: Repeat?) = viewModelScope.launch {
         mutate { list ->
@@ -710,12 +759,14 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         if (!n.inTrash) return@launch
         n.calendarEventId?.let { evId -> withContext(Dispatchers.IO) { CalendarHelper.deleteEvent(ctx, evId) } }
         mutate { list -> list.filterNot { it.id == id } }
+        withContext(Dispatchers.IO) { Photos.delete(ctx, n.photos) }
     }
 
     fun emptyTrash() = viewModelScope.launch {
         val gone = _notes.value.filter { it.inTrash }
         withContext(Dispatchers.IO) { gone.forEach { n -> n.calendarEventId?.let { CalendarHelper.deleteEvent(ctx, it) } } }
         mutate { list -> list.filterNot { it.inTrash } }
+        withContext(Dispatchers.IO) { Photos.delete(ctx, gone.flatMap { it.photos }) }
         _message.value = "Trash emptied"
     }
 

@@ -248,4 +248,33 @@ class ScreenshotTest {
         compose.mainClock.advanceTimeBy(1000)
         shot("19_wrap_up")
     }
+
+    @Test fun timeline() {
+        launch()
+        compose.onNodeWithText("Timeline").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        shot("20_timeline")
+    }
+
+    /** Sage theme with larger text, to show the appearance choices. */
+    @Test fun theme_sage() {
+        seed()
+        ctx.getSharedPreferences("quicknote", Context.MODE_PRIVATE).edit()
+            .putString("palette", "SAGE").putFloat("text_scale", 1.15f).commit()
+        Appearance.loaded = false
+        ActivityScenario.launch(MainActivity::class.java)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1500)
+        shot("21_theme_sage")
+    }
+
+    @Test fun low_stimulation() {
+        seed()
+        ctx.getSharedPreferences("quicknote", Context.MODE_PRIVATE).edit().putBoolean("calm_mode", true).putBoolean("reduce_motion", true).commit()
+        Appearance.loaded = false
+        ActivityScenario.launch(MainActivity::class.java)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1500)
+        shot("22_low_stimulation")
+    }
 }

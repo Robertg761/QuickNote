@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -71,11 +73,13 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
         p.autoReminder = autoRemind; p.morningNudge = nudge; p.morningMinutes = nudgeMinutes
         p.themeMode = Appearance.mode.name; p.dynamicColor = Appearance.dynamicColor
         p.reduceMotion = Motion.reduced
+        p.palette = Appearance.palette.name; p.calmMode = Appearance.calm; p.textScale = Appearance.textScale
         p.eveningWrap = wrap; p.eveningMinutes = wrapMinutes; p.resurfaceIdeas = resurface
     }
     LaunchedEffect(
         key, model, autoCal, autoFolder, calCtx, autoVoice, autoSave, calId, autoRemind, nudge, nudgeMinutes,
         Appearance.mode, Appearance.dynamicColor, Motion.reduced, wrap, wrapMinutes, resurface,
+        Appearance.palette, Appearance.calm, Appearance.textScale,
     ) { keep() }
     LaunchedEffect(nudge, nudgeMinutes) { Reminders.scheduleMorning(ctx, p) }
     LaunchedEffect(wrap, wrapMinutes) { p.eveningWrap = wrap; p.eveningMinutes = wrapMinutes; Reminders.scheduleEvening(ctx, p) }
@@ -214,6 +218,39 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     ThemeModePicker(Appearance.mode) { Appearance.mode = it }
                 }
+                GroupDivider()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    RowLabel(painterResource(R.drawable.shell_palette), "Colour", if (Appearance.dynamicColor) "Wallpaper colors are on, so this waits" else Appearance.palette.label)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Palette.entries.forEach { pal ->
+                            val selected = pal == Appearance.palette
+                            Box(
+                                Modifier.size(48.dp).clip(CircleShape)
+                                    .selectable(selected = selected, role = Role.RadioButton) { Appearance.palette = pal }
+                                    .semantics { contentDescription = pal.label },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(Modifier.size(if (selected) 40.dp else 32.dp).clip(CircleShape).background(pal.swatch), contentAlignment = Alignment.Center) {
+                                    if (selected) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                GroupDivider()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    RowLabel(rememberVectorPainter(Icons.Default.Search), "Text size", null)
+                    Spacer(Modifier.height(12.dp))
+                    SegmentPicker(TEXT_SIZES.map { it.first }, TEXT_SIZES.indexOfFirst { it.second == Appearance.textScale }.coerceAtLeast(1)) {
+                        Appearance.textScale = TEXT_SIZES[it].second
+                    }
+                }
+                GroupDivider()
+                SwitchRow(
+                    "Low-stimulation mode", Appearance.calm, icon = painterResource(R.drawable.shell_dark_mode),
+                    subtitle = "Quiet greys instead of colours, and nothing moves",
+                ) { Appearance.calm = it; if (it) Motion.reduced = true }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     GroupDivider()
                     SwitchRow(
@@ -398,6 +435,27 @@ private fun ThemeModePicker(mode: ThemeMode, onChange: (ThemeMode) -> Unit) {
             ) {
                 Text(m.label, style = MaterialTheme.typography.labelLarge, color = if (selected) scheme.onSurface else scheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+private val TEXT_SIZES = listOf("Small" to 0.9f, "Normal" to 1f, "Large" to 1.15f, "Largest" to 1.3f)
+
+/** A row of choices where exactly one is picked. */
+@Composable
+private fun SegmentPicker(labels: List<String>, selected: Int, onChange: (Int) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(scheme.surfaceContainerHigh).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        labels.forEachIndexed { i, label ->
+            val on = i == selected
+            Box(
+                Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(if (on) scheme.surfaceContainerLowest else Color.Transparent)
+                    .selectable(selected = on, role = Role.RadioButton) { onChange(i) },
+                contentAlignment = Alignment.Center,
+            ) { Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) scheme.onSurface else scheme.onSurfaceVariant, maxLines = 1) }
         }
     }
 }

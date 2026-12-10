@@ -52,6 +52,8 @@ data class Note(
     val reminderAuto: Boolean = false,
     /** A [Repeat] name when the note comes back after being ticked off, or null. */
     val repeat: String? = null,
+    /** File names of pictures attached to the note (see Photos). */
+    val photos: List<String> = emptyList(),
 ) {
     val displayTitle: String get() = title.ifBlank {
         (if (edited) body else rawText).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80) ?: "Untitled note"
@@ -79,6 +81,7 @@ data class Note(
         put("pinned", pinned); put("inShade", inShade)
         put("edited", edited); put("noDate", noDate); put("reminderAuto", reminderAuto)
         put("repeat", repeat ?: JSONObject.NULL)
+        if (photos.isNotEmpty()) put("photos", JSONArray(photos))
     }
 
     val inTrash: Boolean get() = deletedAt != null
@@ -141,6 +144,7 @@ data class Note(
                 noDate = o.optBoolean("noDate"),
                 reminderAuto = o.optBoolean("reminderAuto"),
                 repeat = optStr("repeat"),
+                photos = o.optJSONArray("photos")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             )
         }
     }

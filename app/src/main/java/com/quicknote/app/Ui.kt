@@ -254,6 +254,7 @@ private fun HomeScreen(
     var showTrash by remember { mutableStateOf(false) }
     var showSweep by remember { mutableStateOf(false) }
     var showWeb by remember { mutableStateOf(false) }
+    var showTimeline by remember { mutableStateOf(false) }
     val trash by vm.trash.collectAsStateWithLifecycle()
 
     // Each view starts from its top.
@@ -371,6 +372,7 @@ private fun HomeScreen(
                 onSweep = { showSweep = true },
                 onWeb = { showWeb = true },
                 onPick = { vm.pickForMe() },
+                onTimeline = { showTimeline = true },
                 onWrapUp = { vm.wrapUpRequest.value = true },
                 onSettings = onSettings,
             )
@@ -556,6 +558,7 @@ private fun HomeScreen(
             onDismiss = { showTrash = false },
         )
     }
+    if (showTimeline) TimelineSheet(notes, onOpen = { showTimeline = false; activity.pageRequest.value = it }, onDismiss = { showTimeline = false })
     if (vm.wrapUpRequest.value) WrapUpSheet(vm, onDismiss = { vm.wrapUpRequest.value = false })
     if (manageFolders) ManageFoldersSheet(vm, folders, folderCounts, onDismiss = { manageFolders = false })
 }
@@ -683,6 +686,7 @@ private fun HomeHeader(
     onSweep: () -> Unit,
     onWeb: () -> Unit,
     onPick: () -> Unit,
+    onTimeline: () -> Unit,
     onWrapUp: () -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -784,6 +788,9 @@ private fun HomeHeader(
                     }
                     HeaderChip("Pick for me", onClick = onPick) {
                         Icon(Icons.Default.PlayArrow, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                    }
+                    HeaderChip("Timeline", onClick = onTimeline) {
+                        Icon(painterResource(R.drawable.shell_clock), null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                     HeaderChip("Idea web", onClick = onWeb) {
                         Icon(painterResource(R.drawable.shell_web), null, tint = scheme.primary, modifier = Modifier.size(18.dp))

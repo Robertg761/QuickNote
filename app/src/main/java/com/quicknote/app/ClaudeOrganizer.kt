@@ -196,6 +196,40 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         )
     }
 
+    /**
+     * "Break it down": a few small, concrete first steps for one note. Only ever run when the
+     * user taps the button for it.
+     */
+    fun breakDown(note: Note): List<String> {
+        val properties = linkedMapOf<String, Any>(
+            "steps" to mapOf(
+                "type" to "array", "items" to mapOf("type" to "string"),
+                "description" to "3 to 6 small, concrete steps in the order to do them. Each starts with a verb, is under 9 words, and can be done in one sitting. The first one should take about two minutes, so starting is easy. No numbering.",
+            ),
+        )
+        val schema = JsonOutputFormat.builder().schema(
+            JsonOutputFormat.Schema.builder()
+                .putAdditionalProperty("type", JsonValue.from("object"))
+                .putAdditionalProperty("properties", JsonValue.from(properties))
+                .putAdditionalProperty("required", JsonValue.from(listOf("steps")))
+                .putAdditionalProperty("additionalProperties", JsonValue.from(false))
+                .build()
+        ).build()
+        val params = MessageCreateParams.builder()
+            .model(model)
+            .maxTokens(1000L)
+            .system(
+                "You help someone with ADHD get started on a task that feels too big. Break the task into a few small, " +
+                    "concrete steps. Use only what the note says; do not invent details, names or deadlines. " +
+                    "If the note already lists steps, do not repeat them: give the steps that are missing, or smaller first steps."
+            )
+            .addUserMessage("Task: ${note.displayTitle}\n\n${note.displayBody}")
+            .build()
+        val o = JSONObject(call { effort -> params.toBuilder().outputConfig(outputConfig(schema, effort)).build() })
+        val arr = o.optJSONArray("steps") ?: return emptyList()
+        return (0 until arr.length()).map { arr.optString(it).trim().trimStart('-', '•', ' ') }.filter { it.isNotEmpty() }.take(8)
+    }
+
     /** "Plan my day": combine today's calendar with open notes into a short briefing. */
     fun planDay(todayEvents: String, openNotes: List<Note>): String {
         val notesText = openNotes.take(60).joinToString("\n") { n ->
