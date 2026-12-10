@@ -150,8 +150,8 @@ private enum class Section(val title: String) {
     WEEK("This week"),
     HIGH("High priority"),
     LATER("Later"),
-    ANYTIME("Anytime"),
-    IDEAS("Ideas and notes"),
+    ANYTIME("To do"),
+    IDEAS("Notes"),
     DONE("Done"),
 }
 
@@ -180,7 +180,8 @@ private fun sectionOf(n: Note, today: LocalDate): Section {
 private val datedSections = setOf(Section.OVERDUE, Section.TODAY, Section.TOMORROW, Section.WEEK, Section.LATER)
 
 private fun groupNotes(notes: List<Note>, today: LocalDate): List<Pair<Section, List<Note>>> {
-    val bySection = notes.groupBy { sectionOf(it, today) }
+    // Finished notes have their own tab, so the All list doesn't repeat them at the bottom.
+    val bySection = notes.groupBy { sectionOf(it, today) } - Section.DONE
     return Section.entries.mapNotNull { s ->
         val list = bySection[s] ?: return@mapNotNull null
         val ordered = if (s in datedSections) list.sortedWith(
@@ -602,10 +603,8 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
         ) {
             Row(verticalAlignment = Alignment.Top) {
                 if (n.isAction || checked) RoundCheck(checked = checked, high = n.priority == Priority.HIGH, onToggle = toggle)
-                else Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                    // Something to remember, not to do: a quiet mark of its kind instead of a tick circle.
-                    Icon(categoryIcon(n.category), null, tint = cs.outline, modifier = Modifier.size(18.dp))
-                }
+                // Something to remember, not to do: no tick circle, and no extra icon either.
+                else Spacer(Modifier.size(40.dp))
                 Spacer(Modifier.width(6.dp))
                 Column(Modifier.weight(1f).padding(top = 6.dp).alpha(contentAlpha)) {
                     Text(
@@ -736,7 +735,7 @@ private fun RoundCheck(checked: Boolean, high: Boolean, onToggle: () -> Unit) {
     }
 }
 
-/** One quiet line of context: when it's due, a reminder, the folder and a couple of tags. */
+/** One quiet line of context: when it's due, a reminder and the folder. Tags stay in search and the note's details. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
@@ -746,9 +745,8 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
     val overdue = !done && (n.dueAtMillis?.let { it <= nowMs } ?: false)
     val due = dueLabel(n)
     val muted = cs.onSurfaceVariant
-    val tags = n.tags.take(2)
     val repeat = if (done) null else Repeats.of(n)
-    val hasAny = repeat != null || due != null || n.reminderAt != null || (showFolder && n.folder != null) || tags.isNotEmpty() || (n.pinned && !done)
+    val hasAny = repeat != null || due != null || n.reminderAt != null || (showFolder && n.folder != null) || (n.pinned && !done)
     if (!hasAny) return
     Spacer(Modifier.height(8.dp))
     FlowRow(
@@ -794,8 +792,6 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
                 Text(f, style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1)
             }
         }
-        tags.forEach { Text("#$it", style = MaterialTheme.typography.labelMedium, color = muted.copy(alpha = 0.85f)) }
-        if (n.tags.size > tags.size) Text("+${n.tags.size - tags.size}", style = MaterialTheme.typography.labelMedium, color = muted.copy(alpha = 0.7f))
     }
 }
 
@@ -806,17 +802,6 @@ private fun MetaItem(icon: Painter, text: String, color: Color, contentDescripti
         Spacer(Modifier.width(4.dp))
         Text(text, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
     }
-}
-
-@Composable
-private fun categoryIcon(category: String): Painter = when (category.lowercase()) {
-    "task" -> rememberVectorPainter(Icons.Outlined.CheckCircle)
-    "event" -> rememberVectorPainter(Icons.Outlined.DateRange)
-    "reminder" -> rememberVectorPainter(Icons.Outlined.Notifications)
-    "shopping" -> rememberVectorPainter(Icons.Outlined.ShoppingCart)
-    "idea" -> painterResource(R.drawable.list_ic_idea)
-    "journal" -> painterResource(R.drawable.list_ic_journal)
-    else -> painterResource(R.drawable.list_ic_note)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1076,16 +1061,17 @@ private fun PriorityChip(p: Priority, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun PillAction(icon: Painter, label: String, onClick: () -> Unit, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+fun PillAction(icon: Painter, label: String, onClick: () -> Unit, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier
+        modifier
             .pressScale(interaction, 0.94f)
             .height(44.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(interactionSource = interaction, indication = ripple(), role = Role.Button, onClick = onClick)
             .padding(start = 10.dp, end = 14.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))

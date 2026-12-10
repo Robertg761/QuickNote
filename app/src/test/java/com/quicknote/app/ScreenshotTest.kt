@@ -112,7 +112,7 @@ class ScreenshotTest {
     /** One tap on a folder in the sidebar shows all of its notes, related ones together. */
     @Test fun folder_view() {
         launch()
-        compose.onNodeWithContentDescription("Folders").performClick()
+        compose.onNodeWithContentDescription("Menu").performClick()
         compose.mainClock.advanceTimeBy(1000)
         clickLabelled("Show Home")
         compose.mainClock.advanceTimeBy(1500)
@@ -140,7 +140,7 @@ class ScreenshotTest {
 
     @Test fun folder_switcher() {
         launch()
-        compose.onNodeWithContentDescription("Folders").performClick()
+        compose.onNodeWithContentDescription("Menu").performClick()
         compose.mainClock.advanceTimeBy(1000)
         shot("4_folder_switcher")
     }
@@ -198,7 +198,7 @@ class ScreenshotTest {
 
     @Test fun folder_colours() {
         launch()
-        compose.onNodeWithContentDescription("Folders").performClick()
+        compose.onNodeWithContentDescription("Menu").performClick()
         compose.mainClock.advanceTimeBy(1000)
         compose.onNodeWithContentDescription("Folder options for Home").performClick()
         compose.mainClock.advanceTimeBy(800)
@@ -216,7 +216,7 @@ class ScreenshotTest {
 
     @Test fun new_folder_dialog() {
         launch()
-        compose.onNodeWithContentDescription("Folders").performClick()
+        compose.onNodeWithContentDescription("Menu").performClick()
         compose.mainClock.advanceTimeBy(1000)
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
@@ -241,6 +241,8 @@ class ScreenshotTest {
 
     @Test fun idea_web() {
         launch()
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithText("Idea web").performClick()
         compose.mainClock.advanceTimeBy(1000)
         shot("9_idea_web")
@@ -273,6 +275,21 @@ class ScreenshotTest {
         shotWithoutIdle("17_note_page")
     }
 
+    /** The note page's More button: everything beyond Add to this and Remind. */
+    @Test fun note_more_menu() {
+        seed()
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        scenario.onActivity { it.pageRequest.value = "4" }
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithContentDescription("More actions").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        shotWithoutIdle("27_note_more_menu")
+    }
+
     /** The weekly folder tidy: look-alike folders, each ticked off before anything moves. */
     @Test fun folder_tidy() {
         seed()
@@ -293,6 +310,8 @@ class ScreenshotTest {
     /** Pick for me: one thing, full screen, with an optional timer. */
     @Test fun focus() {
         launch()
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithText("Pick for me").performClick()
         compose.mainClock.advanceTimeBy(800)
         shot("18_focus")
@@ -309,6 +328,8 @@ class ScreenshotTest {
 
     @Test fun timeline() {
         launch()
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithText("Timeline").performClick()
         compose.mainClock.advanceTimeBy(1000)
         shot("20_timeline")

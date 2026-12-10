@@ -1,4 +1,14 @@
-## What's new in QuickNote 1.11
+## What's new in QuickNote 1.12
+
+Your notes and settings stay when you update.
+
+- **A calmer home screen.** The big greeting and the row of buttons at the top are gone. The folder you're in sits in the top bar, with one quiet line for the date and what's due.
+- **Shortcuts moved to the side menu.** Tap ☰ for Pick for me, Plan my day, Timeline and Idea web, right above your folders.
+- **All no longer repeats Done.** Finished notes live in the Done tab only.
+- **Simpler cards.** Each note shows its title, a line of text and its folder. Tags are still there in search and in a note's details. Notes that aren't to-dos no longer have their own icon, and the sections are now called **To do** and **Notes**.
+- **A tidier note page.** The buttons at the bottom always fit: **Add to this**, **Remind**, and **⋯** for photo, break it down, folder, pin, share, details and delete. Connected notes sit right under the text, and the list tip only shows in an empty note.
+
+## Earlier: 
 
 Your notes and settings stay when you update.
 

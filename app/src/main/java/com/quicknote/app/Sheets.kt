@@ -63,11 +63,22 @@ fun FolderSidebar(
     onOrganize: () -> Unit,
     onManage: () -> Unit,
     onTidy: () -> Unit = {},
+    onPick: () -> Unit = {},
+    onPlanDay: () -> Unit = {},
+    onTimeline: () -> Unit = {},
+    onWeb: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     run {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(top = 16.dp, bottom = 16.dp)) {
-            Text("Folders", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
+            // The shortcuts that used to crowd the top of the home screen live here, above the folders.
+            SidebarLabel("Go to")
+            SheetAction(rememberVectorPainter(Icons.Default.PlayArrow), "Pick for me", tint = scheme.primary, onClick = onPick)
+            SheetAction(painterResource(R.drawable.shell_sparkle), "Plan my day", tint = scheme.tertiary, onClick = onPlanDay)
+            SheetAction(painterResource(R.drawable.shell_clock), "Timeline", onClick = onTimeline)
+            SheetAction(painterResource(R.drawable.shell_web), "Idea web", tint = scheme.primary, onClick = onWeb)
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = scheme.outlineVariant)
+            SidebarLabel("Folders")
             FolderOption(rememberVectorPainter(Icons.Default.Home), "All notes", total, selected == FolderFilter.All) { onSelect(FolderFilter.All) }
             if (folders.isNotEmpty()) {
                 FolderOption(painterResource(R.drawable.list_ic_note), "Unfiled", unfiled, selected == FolderFilter.Unfiled) { onSelect(FolderFilter.Unfiled) }
@@ -87,6 +98,14 @@ fun FolderSidebar(
             if (folders.isNotEmpty()) SheetAction(rememberVectorPainter(Icons.Default.Settings), "Folders & rules", onClick = onManage)
         }
     }
+}
+
+@Composable
+private fun SidebarLabel(text: String) {
+    Text(
+        text.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 6.dp),
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
