@@ -20,6 +20,17 @@ class MainActivity : ComponentActivity() {
     val startVoiceRequest = mutableStateOf(0)
     /** The note a tapped reminder was about; the home screen scrolls to it and opens it. */
     val openNoteRequest = mutableStateOf<String?>(null)
+    /** The note whose full page is open, or null. */
+    val pageRequest get() = vm.pageRequest
+
+    /** The app's own text size multiplies the phone's, for every window the activity opens. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        val scale = runCatching { Prefs(newBase).textScale }.getOrDefault(1f)
+        if (scale == 1f) { super.attachBaseContext(newBase); return }
+        val config = android.content.res.Configuration(newBase.resources.configuration)
+        config.fontScale *= scale
+        super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,8 +61,15 @@ class MainActivity : ComponentActivity() {
         val subject = intent?.getStringExtra(Intent.EXTRA_SUBJECT)
         val body = intent?.getStringExtra(Intent.EXTRA_TEXT)
         val text = listOfNotNull(subject, body).joinToString("\n").trim()
+        if (intent?.getBooleanExtra(Reminders.EXTRA_WRAP_UP, false) == true) {
+            intent.removeExtra(Reminders.EXTRA_WRAP_UP)
+            pageRequest.value = null
+            vm.wrapUpRequest.value = true
+            return
+        }
         when {
             openNote != null -> {
+                pageRequest.value = null // the list underneath is what scrolls to the note
                 openNoteRequest.value = openNote
                 intent?.removeExtra(Reminders.EXTRA_OPEN_NOTE) // don't reopen it after a rotation
             }
@@ -59,7 +77,7 @@ class MainActivity : ComponentActivity() {
                 incomingText.value = text.ifBlank { null }
             // "Hey Google, take a note …": the words arrive ready-made, so save them straight away.
             action == ACTION_CREATE_NOTE -> if (text.isNotEmpty()) {
-                vm.addNote(text)
+                vm.addNote(text, DateSpotter.spot(text))
                 intent?.removeExtra(Intent.EXTRA_TEXT); intent?.removeExtra(Intent.EXTRA_SUBJECT)
             }
             action == ACTION_VOICE -> startVoiceRequest.value++

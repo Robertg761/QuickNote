@@ -49,8 +49,10 @@ data class SearchFilters(
     val priorities: Set<Priority> = emptySet(),
     val withReminder: Boolean = false,
     val withDate: Boolean = false,
+    /** Only notes in this folder (picked from the search suggestions). */
+    val folder: String? = null,
 ) {
-    val count: Int get() = tags.size + categories.size + priorities.size + (if (withReminder) 1 else 0) + (if (withDate) 1 else 0)
+    val count: Int get() = tags.size + categories.size + priorities.size + (if (withReminder) 1 else 0) + (if (withDate) 1 else 0) + (if (folder != null) 1 else 0)
     val isEmpty: Boolean get() = count == 0
 
     fun matches(n: Note): Boolean =
@@ -58,7 +60,8 @@ data class SearchFilters(
             (categories.isEmpty() || n.category.lowercase() in categories) &&
             (priorities.isEmpty() || n.priority in priorities) &&
             (!withReminder || n.reminderAt != null) &&
-            (!withDate || n.dueDate != null)
+            (!withDate || n.dueDate != null) &&
+            (folder == null || n.folder.equals(folder, ignoreCase = true))
 }
 
 /**

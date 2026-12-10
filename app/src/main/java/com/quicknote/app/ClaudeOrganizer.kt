@@ -159,7 +159,7 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             "action" to mapOf("type" to "string", "enum" to listOf("merge", "new"),
                 "description" to "merge = the addition is more detail, a correction, an update or a next step of the same thing, so it belongs inside the existing note. new = it is a separate task or idea that deserves its own note (it will be linked to the existing one)."),
             "title" to str("For merge: the note's title, changed only if the addition changes what the note is about. For new: empty string."),
-            "body" to str("For merge: the full updated note with the addition folded in where it belongs. Keep every concrete detail from both, fix transcription errors, use short paragraphs or '- ' bullet lines. Do not invent facts. For new: empty string."),
+            "body" to str("For merge: the full updated note with the addition folded in where it belongs. Keep every concrete detail from both, fix transcription errors, use short paragraphs or '- ' bullet lines, and keep every '- [x]' mark exactly as it is. Do not invent facts. For new: empty string."),
             "due_date" to str("For merge: YYYY-MM-DD only if the addition sets or changes the date, else empty string. For new: empty string."),
             "due_time" to str("For merge: 24h HH:mm only if the addition sets or changes the time, else empty string. For new: empty string."),
         )
@@ -194,6 +194,40 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             dueDate = o.optString("due_date").trim().ifBlank { null },
             dueTime = o.optString("due_time").trim().ifBlank { null },
         )
+    }
+
+    /**
+     * "Break it down": a few small, concrete first steps for one note. Only ever run when the
+     * user taps the button for it.
+     */
+    fun breakDown(note: Note): List<String> {
+        val properties = linkedMapOf<String, Any>(
+            "steps" to mapOf(
+                "type" to "array", "items" to mapOf("type" to "string"),
+                "description" to "3 to 6 small, concrete steps in the order to do them. Each starts with a verb, is under 9 words, and can be done in one sitting. The first one should take about two minutes, so starting is easy. No numbering.",
+            ),
+        )
+        val schema = JsonOutputFormat.builder().schema(
+            JsonOutputFormat.Schema.builder()
+                .putAdditionalProperty("type", JsonValue.from("object"))
+                .putAdditionalProperty("properties", JsonValue.from(properties))
+                .putAdditionalProperty("required", JsonValue.from(listOf("steps")))
+                .putAdditionalProperty("additionalProperties", JsonValue.from(false))
+                .build()
+        ).build()
+        val params = MessageCreateParams.builder()
+            .model(model)
+            .maxTokens(1000L)
+            .system(
+                "You help someone with ADHD get started on a task that feels too big. Break the task into a few small, " +
+                    "concrete steps. Use only what the note says; do not invent details, names or deadlines. " +
+                    "If the note already lists steps, do not repeat them: give the steps that are missing, or smaller first steps."
+            )
+            .addUserMessage("Task: ${note.displayTitle}\n\n${note.displayBody}")
+            .build()
+        val o = JSONObject(call { effort -> params.toBuilder().outputConfig(outputConfig(schema, effort)).build() })
+        val arr = o.optJSONArray("steps") ?: return emptyList()
+        return (0 until arr.length()).map { arr.optString(it).trim().trimStart('-', '•', ' ') }.filter { it.isNotEmpty() }.take(8)
     }
 
     /** "Plan my day": combine today's calendar with open notes into a short briefing. */
@@ -298,7 +332,7 @@ internal fun friendlyError(status: Int, apiMessage: String?, model: String): Str
     return when {
         "credit balance" in m || "billing" in m -> "Your Anthropic account is out of credits. Add credits at console.anthropic.com, then tap Retry."
         status == 404 || ("model" in m && ("not found" in m || "invalid" in m || "does not exist" in m)) ->
-            "The model \"$model\" isn't available. Set Model in Settings to ${Prefs.DEFAULT_MODEL}."
+            "The model \"$model\" isn't available. Pick another under Claude connection in Settings."
         status == 403 -> "This API key isn't allowed to use Claude. Check it in Settings."
         status == 413 -> "This note is too long for Claude to organize."
         status == 529 || status >= 500 -> "Claude is having trouble right now. Tap Retry in a bit."

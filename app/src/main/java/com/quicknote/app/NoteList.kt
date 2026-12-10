@@ -106,9 +106,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -143,6 +142,7 @@ fun dueLabel(n: Note): String? {
 // ---------------------------------------------------------------------------------------------
 
 private enum class Section(val title: String) {
+    PINNED("Pinned"),
     INBOX("Just captured"),
     OVERDUE("Carried over"),
     TODAY("Today"),
@@ -151,13 +151,15 @@ private enum class Section(val title: String) {
     HIGH("High priority"),
     LATER("Later"),
     ANYTIME("Anytime"),
+    IDEAS("Ideas and notes"),
     DONE("Done"),
 }
 
 private fun sectionOf(n: Note, today: LocalDate): Section {
     if (n.done) return Section.DONE
+    if (n.pinned) return Section.PINNED
     // Brand-new captures that Claude hasn't organized yet (re-runs of organized notes stay put).
-    if (n.state != ProcessState.PROCESSED && n.title.isBlank()) return Section.INBOX
+    if (n.state != ProcessState.PROCESSED && n.title.isBlank() && n.error != NotesViewModel.NO_KEY) return Section.INBOX
     // Past its time today, or a reminder that went off and was never answered.
     if (n.isLate()) return Section.OVERDUE
     val d = n.dueLocalDate
@@ -171,6 +173,7 @@ private fun sectionOf(n: Note, today: LocalDate): Section {
             else -> Section.LATER
         }
     }
+    if (!n.isAction) return Section.IDEAS
     return if (n.priority == Priority.HIGH) Section.HIGH else Section.ANYTIME
 }
 
@@ -223,7 +226,11 @@ fun NotesList(
     )
 
     if (notes.isEmpty()) {
-        EmptyState(emptyTitle, emptyBody, modifier.fillMaxSize().padding(padding))
+        if (footer == null) EmptyState(emptyTitle, emptyBody, modifier.fillMaxSize().padding(padding))
+        else Column(modifier.fillMaxSize().padding(padding)) {
+            EmptyState(emptyTitle, emptyBody, Modifier.weight(1f).fillMaxWidth())
+            footer()
+        }
         return
     }
 
@@ -410,23 +417,30 @@ private fun EmptyState(title: String, body: String, modifier: Modifier = Modifie
 
 @Composable
 private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder: Boolean, modifier: Modifier = Modifier, openNow: Boolean = false) {
-    val haptics = LocalHapticFeedback.current
-    var deleted by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    // Swiping left offers a new day instead of deleting: a slip of the thumb never loses a note.
+    var moving by remember { mutableStateOf(false) }
+    if (moving) {
+        MoveLaterSheet(
+            title = n.displayTitle,
+            hasDate = n.dueDate != null || n.reminderAt != null,
+            onPick = { days -> moving = false; vm.reschedule(n.id, days) },
+            onNoDate = { moving = false; vm.unschedule(n.id) },
+            onDismiss = { moving = false },
+        )
+    }
     val state = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             when (value) {
                 SwipeToDismissBoxValue.StartToEnd -> {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    view.buzz(if (n.done) Buzz.UNDONE else Buzz.DONE)
                     vm.toggleDone(n.id)
                     false // snap back; the note moves to its new section
                 }
                 SwipeToDismissBoxValue.EndToStart -> {
-                    if (!deleted) {
-                        deleted = true
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        vm.delete(n.id) // shell shows an Undo snackbar
-                    }
-                    true
+                    view.buzz(Buzz.THRESHOLD)
+                    moving = true
+                    false // snap back; the sheet asks when
                 }
                 SwipeToDismissBoxValue.Settled -> true
             }
@@ -437,6 +451,9 @@ private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showF
     SwipeToDismissBox(
         state = state,
         modifier = modifier,
+        // Ideas have nothing to tick off or postpone, so they don't swipe.
+        enableDismissFromStartToEnd = n.isAction || n.done,
+        enableDismissFromEndToStart = n.isAction && !n.done,
         backgroundContent = { SwipeBackground(state.dismissDirection, state.targetValue, n.done, shape) },
     ) {
         NoteItem(n, vm, onEdit, showFolder, openNow)
@@ -454,13 +471,13 @@ private fun SwipeBackground(
     val bg by animateColorAsState(
         when (direction) {
             SwipeToDismissBoxValue.StartToEnd -> cs.primaryContainer
-            SwipeToDismissBoxValue.EndToStart -> cs.errorContainer
+            SwipeToDismissBoxValue.EndToStart -> cs.tertiaryContainer
             SwipeToDismissBoxValue.Settled -> Color.Transparent
         },
         tween(150), label = "swipeBg",
     )
     val fg = when (direction) {
-        SwipeToDismissBoxValue.EndToStart -> cs.onErrorContainer
+        SwipeToDismissBoxValue.EndToStart -> cs.onTertiaryContainer
         else -> cs.onPrimaryContainer
     }
     val armed = target != SwipeToDismissBoxValue.Settled
@@ -470,21 +487,21 @@ private fun SwipeBackground(
         contentAlignment = if (direction == SwipeToDismissBoxValue.EndToStart) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         if (direction != SwipeToDismissBoxValue.Settled) {
-            val isDelete = direction == SwipeToDismissBoxValue.EndToStart
+            val isLater = direction == SwipeToDismissBoxValue.EndToStart
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isDelete) {
-                    Text("Delete", style = MaterialTheme.typography.labelLarge, color = fg)
+                if (isLater) {
+                    Text("Later", style = MaterialTheme.typography.labelLarge, color = fg)
                     Spacer(Modifier.width(8.dp))
                 }
                 Icon(
                     when {
-                        isDelete -> Icons.Rounded.Delete
-                        done -> Icons.Rounded.Refresh
-                        else -> Icons.Rounded.Check
+                        isLater -> painterResource(R.drawable.list_ic_schedule)
+                        done -> rememberVectorPainter(Icons.Rounded.Refresh)
+                        else -> rememberVectorPainter(Icons.Rounded.Check)
                     },
-                    null, tint = fg, modifier = Modifier.scale(iconScale),
+                    null, tint = fg, modifier = Modifier.size(24.dp).scale(iconScale),
                 )
-                if (!isDelete) {
+                if (!isLater) {
                     Spacer(Modifier.width(8.dp))
                     Text(if (done) "Reopen" else "Complete", style = MaterialTheme.typography.labelLarge, color = fg)
                 }
@@ -501,7 +518,7 @@ private fun SwipeBackground(
 @Composable
 private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder: Boolean, openNow: Boolean = false) {
     val cs = MaterialTheme.colorScheme
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     var expanded by rememberSaveable(n.id) { mutableStateOf(false) }
     LaunchedEffect(openNow) { if (openNow) expanded = true }
@@ -511,12 +528,14 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
     var checked by remember(n.id, n.done) { mutableStateOf(n.done) }
     val toggle: () -> Unit = {
         checked = !checked
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        view.buzz(if (checked) Buzz.DONE else Buzz.UNDONE)
         scope.launch { delay(320); vm.toggleDone(n.id) }
     }
 
+    // Without a Claude key a note is simply kept as written: no spinner and no warning.
+    val unconnected = n.error == NotesViewModel.NO_KEY
     val organizing = n.state == ProcessState.PENDING && n.error == null
-    val needsAttention = n.state == ProcessState.FAILED || (n.state == ProcessState.PENDING && n.error != null)
+    val needsAttention = !unconnected && (n.state == ProcessState.FAILED || (n.state == ProcessState.PENDING && n.error != null))
 
     val elevation by animateDpAsState(if (expanded) 6.dp else 0.dp, Motion.soft(), label = "cardLift")
     val contentAlpha by animateFloatAsState(if (checked) 0.5f else 1f, tween(220), label = "doneAlpha")
@@ -533,15 +552,19 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                     interactionSource = interaction,
                     indication = ripple(),
                     onClick = { expanded = !expanded },
-                    onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onEdit() },
+                    onLongClick = { view.buzz(Buzz.HOLD); (view.context as? MainActivity)?.pageRequest?.value = n.id },
                     onClickLabel = if (expanded) "Collapse" else "Show actions",
-                    onLongClickLabel = "Edit",
+                    onLongClickLabel = "Open",
                 )
                 .animateContentSize(Motion.size)
                 .padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
         ) {
             Row(verticalAlignment = Alignment.Top) {
-                RoundCheck(checked = checked, high = n.priority == Priority.HIGH, onToggle = toggle)
+                if (n.isAction || checked) RoundCheck(checked = checked, high = n.priority == Priority.HIGH, onToggle = toggle)
+                else Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    // Something to remember, not to do: a quiet mark of its kind instead of a tick circle.
+                    Icon(categoryIcon(n.category), null, tint = cs.outline, modifier = Modifier.size(18.dp))
+                }
                 Spacer(Modifier.width(6.dp))
                 Column(Modifier.weight(1f).padding(top = 6.dp).alpha(contentAlpha)) {
                     Text(
@@ -553,11 +576,25 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                         overflow = TextOverflow.Ellipsis,
                     )
                     val body = n.displayBody.trim()
+                    // Lines written as "- item" become a list that can be ticked right on the card.
+                    val listItems = remember(n.displayBody, n.category, n.dueDate, n.reminderAt) { if (Checklist.tickable(n)) Checklist.items(n.displayBody) else emptyList() }
                     if (organizing && n.title.isBlank()) {
                         Spacer(Modifier.height(10.dp))
                         ShimmerBar(0.85f)
                         Spacer(Modifier.height(8.dp))
                         ShimmerBar(0.5f)
+                    } else if (listItems.size >= 2) {
+                        val prose = remember(n.displayBody) { Checklist.prose(n.displayBody) }
+                        if (prose.isNotEmpty() && prose != n.displayTitle.trim()) {
+                            Spacer(Modifier.height(3.dp))
+                            Text(prose, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        ChecklistRows(listItems, max = if (expanded) Int.MAX_VALUE else 4, onToggle = { line ->
+                                view.buzz(if (listItems.firstOrNull { it.line == line }?.checked == true) Buzz.UNDONE else Buzz.DONE)
+                                vm.toggleItem(n.id, line)
+                            },
+                        )
                     } else if (body.isNotEmpty() && body != n.displayTitle.trim()) {
                         Spacer(Modifier.height(3.dp))
                         Text(
@@ -567,6 +604,14 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                             maxLines = if (expanded) Int.MAX_VALUE else 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+
+                    if (n.photos.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            n.photos.take(3).forEach { name -> NotePhoto(name, Modifier.size(56.dp).clip(MaterialTheme.shapes.small), targetPx = 192) }
+                            if (n.photos.size > 3) Text("+${n.photos.size - 3}", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                        }
                     }
 
                     when {
@@ -597,19 +642,19 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
     }
 }
 
-/** Round checkbox. High-priority notes get a red ring; everything else stays neutral to keep the list calm. */
+/** Round checkbox. High-priority notes get a slightly bolder ring, never a red one, to keep the list calm. */
 @Composable
 private fun RoundCheck(checked: Boolean, high: Boolean, onToggle: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val fill by animateColorAsState(if (checked) cs.primary else Color.Transparent, tween(180), label = "checkFill")
     val border by animateColorAsState(
-        when { checked -> cs.primary; high -> HighColor; else -> cs.outline }, tween(180), label = "checkRing")
+        when { checked -> cs.primary; high -> cs.onSurfaceVariant; else -> cs.outline }, tween(180), label = "checkRing")
     val pop by animateFloatAsState(if (checked) 1f else 0f, Motion.pop(), label = "checkPop")
     // A ring ripples out when something gets ticked off: a small, instant reward.
     val burst = remember { Animatable(1f) }
     var seen by remember { mutableStateOf(checked) }
     LaunchedEffect(checked) {
-        if (checked && !seen) { burst.snapTo(0f); burst.animateTo(1f, tween(520)) }
+        if (checked && !seen && !Motion.reduced) { burst.snapTo(0f); burst.animateTo(1f, tween(520)) }
         seen = checked
     }
     val burstColor = cs.primary
@@ -635,7 +680,7 @@ private fun RoundCheck(checked: Boolean, high: Boolean, onToggle: () -> Unit) {
                 .graphicsLayer { val s = 1f + 0.12f * pop * (1f - pop) * 4f; scaleX = s; scaleY = s }
                 .clip(CircleShape)
                 .background(fill)
-                .border(if (checked) 0.dp else 1.75.dp, border, CircleShape),
+                .border(if (checked) 0.dp else if (high) 2.25.dp else 1.75.dp, border, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -657,13 +702,15 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
     val due = dueLabel(n)
     val muted = cs.onSurfaceVariant
     val tags = n.tags.take(2)
-    val hasAny = due != null || n.reminderAt != null || (showFolder && n.folder != null) || tags.isNotEmpty()
+    val repeat = if (done) null else Repeats.of(n)
+    val hasAny = repeat != null || due != null || n.reminderAt != null || (showFolder && n.folder != null) || tags.isNotEmpty() || (n.pinned && !done)
     if (!hasAny) return
     Spacer(Modifier.height(8.dp))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (n.pinned && !done) MetaItem(painterResource(R.drawable.shell_pin), "Pinned", cs.primary)
         if (due != null) {
             val dueColor = when {
                 done -> muted
@@ -677,16 +724,31 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
                 contentDescription = if (n.calendarEventId != null) "On your calendar" else null,
             )
         }
+        if (repeat != null) MetaItem(rememberVectorPainter(Icons.Rounded.Refresh), repeat.short, muted, contentDescription = "Repeats")
         n.reminderAt?.let { at ->
-            val upcoming = at > System.currentTimeMillis()
-            MetaItem(
-                rememberVectorPainter(Icons.Outlined.Notifications),
-                reminderLabel(at).replaceFirstChar { it.uppercase() },
-                if (done) muted else cs.tertiary,
-                contentDescription = if (upcoming || done) "Reminder" else "Missed reminder",
-            )
+            val upcoming = at > nowMs
+            val label = reminderLabel(at).replaceFirstChar { it.uppercase() }
+            if (due != null) {
+                // One time per card: the date already says when, so the reminder is just a small bell.
+                if (upcoming && !done) Icon(
+                    rememberVectorPainter(Icons.Outlined.Notifications), "Reminder $label",
+                    tint = muted, modifier = Modifier.size(14.dp).align(Alignment.CenterVertically),
+                )
+            } else {
+                MetaItem(
+                    rememberVectorPainter(Icons.Outlined.Notifications), label,
+                    if (done || upcoming) muted else cs.tertiary,
+                    contentDescription = if (upcoming || done) "Reminder" else "Missed reminder",
+                )
+            }
         }
-        if (showFolder) n.folder?.let { MetaItem(painterResource(R.drawable.ic_folder), it, muted) }
+        if (showFolder) n.folder?.let { f ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FolderMark(f, size = 14.dp)
+                Spacer(Modifier.width(4.dp))
+                Text(f, style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1)
+            }
+        }
         tags.forEach { Text("#$it", style = MaterialTheme.typography.labelMedium, color = muted.copy(alpha = 0.85f)) }
         if (n.tags.size > tags.size) Text("+${n.tags.size - tags.size}", style = MaterialTheme.typography.labelMedium, color = muted.copy(alpha = 0.7f))
     }
@@ -809,7 +871,7 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
         )
     }
     if (reminding) {
-        ReminderDialog(n, onDismiss = { reminding = false }, onSet = { vm.setReminder(n.id, it); reminding = false })
+        ReminderDialog(n, onDismiss = { reminding = false }, onSet = { vm.setReminder(n.id, it); reminding = false }, onRepeat = { vm.setRepeat(n.id, it) })
     }
     Column(Modifier.fillMaxWidth().padding(start = 46.dp, top = 14.dp)) {
         if (n.body.isNotBlank() && n.body.trim() != n.rawText.trim()) {
@@ -871,7 +933,7 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
         var more by rememberSaveable(n.id) { mutableStateOf(false) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             PillAction(painterResource(R.drawable.ic_mic), "Add to this", tint = cs.primary, onClick = { adding = true })
-            PillAction(rememberVectorPainter(Icons.Outlined.Edit), "Edit", onClick = onEdit)
+            PillAction(rememberVectorPainter(Icons.Outlined.Edit), "Open", onClick = { (ctx as? MainActivity)?.pageRequest?.value = n.id })
             PillAction(
                 rememberVectorPainter(Icons.Outlined.Notifications), if (n.hasUpcomingReminder) "Reminder" else "Remind",
                 tint = if (n.hasUpcomingReminder) cs.tertiary else cs.onSurfaceVariant,
@@ -902,6 +964,26 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!n.isAction && !n.done) PillAction(
+                        rememberVectorPainter(Icons.Outlined.CheckCircle), "Make it a to-do",
+                        onClick = { vm.makeAction(n.id) },
+                    )
+                    if (n.isAction && !n.done) PillAction(
+                        painterResource(R.drawable.shell_clock), "Focus on this", onClick = { vm.focusOn(n.id) },
+                    )
+                    if (!n.done && !(n.state == ProcessState.PENDING && n.error == null)) PillAction(painterResource(R.drawable.list_ic_sparkle), "Break it down", onClick = { vm.breakDown(n.id) })
+                    if (!n.done) PillAction(
+                        painterResource(R.drawable.shell_pin), if (n.pinned) "Unpin" else "Pin",
+                        tint = if (n.pinned) cs.primary else cs.onSurfaceVariant,
+                        onClick = { vm.togglePin(n.id) },
+                    )
+                    if (n.pinned && !n.done) PillAction(
+                        rememberVectorPainter(Icons.Outlined.Notifications),
+                        if (n.inShade) "In notifications" else "Show in notifications",
+                        tint = if (n.inShade) cs.primary else cs.onSurfaceVariant,
+                        onClick = { vm.setInShade(n.id, !n.inShade) },
+                    )
+                    PillAction(rememberVectorPainter(Icons.Outlined.Info), "Details", onClick = onEdit)
                     PillAction(painterResource(R.drawable.ic_folder), if (n.folder == null) "Folder" else "Move", onClick = { moving = true })
                     if (n.dueLocalDate != null) {
                         if (n.calendarEventId == null) {
@@ -949,12 +1031,12 @@ private fun PriorityChip(p: Priority, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PillAction(icon: Painter, label: String, onClick: () -> Unit, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+fun PillAction(icon: Painter, label: String, onClick: () -> Unit, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
             .pressScale(interaction, 0.94f)
-            .height(36.dp)
+            .height(44.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(interactionSource = interaction, indication = ripple(), role = Role.Button, onClick = onClick)

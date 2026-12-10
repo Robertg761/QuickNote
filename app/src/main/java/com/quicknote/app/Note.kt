@@ -40,9 +40,25 @@ data class Note(
     val reviewedAt: Long? = null,
     /** Ids of related notes picked by the cleanup step. Links read both ways. */
     val links: List<String> = emptyList(),
+    /** Kept at the top of Now until it is done or unpinned. */
+    val pinned: Boolean = false,
+    /** Also shown as a quiet, lasting notification while it is pinned. */
+    val inShade: Boolean = false,
+    /** The words were changed by hand. They are then shown exactly as left, and never re-tidied from the original. */
+    val edited: Boolean = false,
+    /** "Don't set a date" was tapped at capture, so no date is read into this note later either. */
+    val noDate: Boolean = false,
+    /** The reminder was set by the app from the note's date (so it may follow a corrected date). */
+    val reminderAuto: Boolean = false,
+    /** A [Repeat] name when the note comes back after being ticked off, or null. */
+    val repeat: String? = null,
+    /** File names of pictures attached to the note (see Photos). */
+    val photos: List<String> = emptyList(),
 ) {
-    val displayTitle: String get() = title.ifBlank { rawText.lineSequence().first().take(80) }
-    val displayBody: String get() = body.ifBlank { rawText }
+    val displayTitle: String get() = title.ifBlank {
+        (if (edited) body else rawText).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80) ?: "Untitled note"
+    }
+    val displayBody: String get() = if (edited) body else body.ifBlank { rawText }
 
     val dueLocalDate: LocalDate? get() = dueDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
     val dueLocalTime: LocalTime? get() = dueTime?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
@@ -62,9 +78,20 @@ data class Note(
         put("doneAt", doneAt ?: JSONObject.NULL)
         put("reviewedAt", reviewedAt ?: JSONObject.NULL)
         put("links", JSONArray(links))
+        put("pinned", pinned); put("inShade", inShade)
+        put("edited", edited); put("noDate", noDate); put("reminderAuto", reminderAuto)
+        put("repeat", repeat ?: JSONObject.NULL)
+        if (photos.isNotEmpty()) put("photos", JSONArray(photos))
     }
 
     val inTrash: Boolean get() = deletedAt != null
+
+    /**
+     * Something to do, as opposed to something to remember. Ideas, plain notes and journal
+     * entries only count once they have a date or a reminder; they get no tick circle and stay
+     * out of Now, so a thought worth keeping never turns into a chore.
+     */
+    val isAction: Boolean get() = category.lowercase() in ACTION_CATEGORIES || dueDate != null || reminderAt != null
 
     /** The moment this note is due: its date and time, or the end of its day when it has no time. */
     val dueAtMillis: Long? get() {
@@ -81,6 +108,8 @@ data class Note(
     val hasUpcomingReminder: Boolean get() = reminderAt != null && reminderAt > System.currentTimeMillis()
 
     companion object {
+        val ACTION_CATEGORIES = setOf("task", "event", "reminder", "shopping")
+
         fun fromJson(o: JSONObject): Note {
             fun optStr(k: String) = if (o.isNull(k)) null else o.optString(k).ifBlank { null }
             val tagArr = o.optJSONArray("tags") ?: JSONArray()
@@ -109,6 +138,13 @@ data class Note(
                 doneAt = optLong("doneAt"),
                 reviewedAt = optLong("reviewedAt"),
                 links = (0 until linkArr.length()).map { linkArr.getString(it) },
+                pinned = o.optBoolean("pinned"),
+                inShade = o.optBoolean("inShade"),
+                edited = o.optBoolean("edited"),
+                noDate = o.optBoolean("noDate"),
+                reminderAuto = o.optBoolean("reminderAuto"),
+                repeat = optStr("repeat"),
+                photos = o.optJSONArray("photos")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             )
         }
     }

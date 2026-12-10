@@ -7,8 +7,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -72,6 +77,7 @@ fun FolderSheet(
                 FolderOption(
                     painterResource(R.drawable.ic_folder), f, counts[f.lowercase()] ?: 0, isSel,
                     onLongClick = { onFolderActions(f) },
+                    folder = f,
                 ) { onSelect(FolderFilter.In(f)) }
             }
             HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = scheme.outlineVariant)
@@ -90,6 +96,8 @@ private fun FolderOption(
     count: Int,
     selected: Boolean,
     onLongClick: (() -> Unit)? = null,
+    /** A real folder's name, so its colour or emoji is shown in place of the plain icon. */
+    folder: String? = null,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -101,7 +109,13 @@ private fun FolderOption(
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(20.dp), tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
+        if (folder != null) {
+            val styles = LocalFolderStyles.current
+            if (folderStyleOf(folder, styles).emoji != null) FolderMark(folder, size = 20.dp)
+            else Icon(icon, null, Modifier.size(20.dp), tint = folderColorOf(folder, styles))
+        } else {
+            Icon(icon, null, Modifier.size(20.dp), tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
+        }
         Spacer(Modifier.width(16.dp))
         Text(
             label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -132,6 +146,31 @@ private fun SheetAction(
         Icon(icon, null, Modifier.size(20.dp), tint = tint)
         Spacer(Modifier.width(16.dp))
         Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// "Later": what a left swipe on a note opens. One tap gives the note a new day.
+// ---------------------------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MoveLaterSheet(title: String, hasDate: Boolean, onPick: (Long) -> Unit, onNoDate: () -> Unit, onDismiss: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = scheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
+            Text("Move to", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp))
+            Text(
+                title, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 10.dp),
+            )
+            val clock = painterResource(R.drawable.list_ic_schedule)
+            SheetAction(clock, "Later today", tint = scheme.tertiary) { onPick(0) }
+            SheetAction(clock, "Tomorrow", tint = scheme.tertiary) { onPick(1) }
+            SheetAction(clock, "Next week", tint = scheme.tertiary) { onPick(7) }
+            if (hasDate) SheetAction(rememberVectorPainter(Icons.Default.Close), "No date, just keep it") { onNoDate() }
+        }
     }
 }
 
@@ -167,23 +206,89 @@ fun TextInputDialog(
     )
 }
 
-/** Long-press a folder: rename or delete it. */
+/** Long-press a folder: give it a colour or an emoji, rename it or delete it. */
 @Composable
-fun FolderActionsDialog(folder: String, count: Int, onDismiss: () -> Unit, onRename: (String) -> Unit, onDelete: () -> Unit) {
+fun FolderActionsDialog(
+    folder: String,
+    count: Int,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+    onDelete: () -> Unit,
+    onStyle: (FolderStyle) -> Unit = {},
+) {
     var renaming by remember { mutableStateOf(false) }
     if (renaming) {
         TextInputDialog("Rename folder", initial = folder, onDismiss = onDismiss) { onRename(it) }
         return
     }
+    val scheme = MaterialTheme.colorScheme
+    val styles = LocalFolderStyles.current
+    val style = folderStyleOf(folder, styles)
+    val current = folderColorOf(folder, styles)
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
-        icon = { Icon(painterResource(R.drawable.ic_folder), null) },
+        icon = {
+            if (style.emoji != null) FolderMark(folder, size = 26.dp)
+            else Icon(painterResource(R.drawable.ic_folder), null, tint = current)
+        },
         title = { Text(folder) },
-        text = { Text("$count note${if (count == 1) "" else "s"}. Deleting the folder keeps its notes; they just become unfiled.") },
-        confirmButton = { TextButton(onClick = { renaming = true }) { Text("Rename") } },
+        text = {
+            Column {
+                Text("Colour", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                // Two rows of four, so every swatch is a comfortable 44dp target.
+                val names = listOf("Indigo", "Blue", "Green", "Olive", "Orange", "Red", "Pink", "Purple")
+                FolderPalette.indices.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        row.forEach { i ->
+                            val c = FolderPalette[i]
+                            val picked = c == current
+                            Box(
+                                Modifier.size(44.dp).clip(CircleShape)
+                                    .background(if (picked) c.copy(alpha = 0.22f) else androidx.compose.ui.graphics.Color.Transparent)
+                                    .selectable(selected = picked, role = androidx.compose.ui.semantics.Role.RadioButton) { onStyle(style.copy(color = i)) }
+                                    .semantics { contentDescription = names.getOrElse(i) { "Colour ${i + 1}" } },
+                                contentAlignment = Alignment.Center,
+                            ) { Box(Modifier.size(if (picked) 22.dp else 26.dp).clip(CircleShape).background(c)) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text("Emoji", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    var emoji by remember(folder) { mutableStateOf(style.emoji ?: "") }
+                    OutlinedTextField(
+                        value = emoji,
+                        onValueChange = { v ->
+                            emoji = if (v.isBlank()) "" else NotesViewModel.lastGrapheme(v.trim())
+                            onStyle(style.copy(emoji = emoji.ifBlank { null }))
+                        },
+                        singleLine = true,
+                        placeholder = { Text("None") },
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.width(96.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Optional. Shown in place of the coloured dot.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "$count note${if (count == 1) "" else "s"}. Deleting the folder keeps its notes; they just become unfiled.",
+                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         dismissButton = {
-            TextButton(onClick = onDelete, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete folder") }
+            Row {
+                TextButton(onClick = onDelete, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
+                TextButton(onClick = { renaming = true }) { Text("Rename") }
+            }
         },
     )
 }
@@ -235,7 +340,7 @@ private fun LocalDateTime.millis() = atZone(ZoneId.systemDefault()).toInstant().
 /** Quick reminder choices plus a date and time picker. Asks for notification permission first. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReminderDialog(n: Note, onDismiss: () -> Unit, onSet: (Long?) -> Unit) {
+fun ReminderDialog(n: Note, onDismiss: () -> Unit, onSet: (Long?) -> Unit, onRepeat: ((Repeat?) -> Unit)? = null) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     var pickDate by remember { mutableStateOf(false) }
@@ -301,6 +406,33 @@ fun ReminderDialog(n: Note, onDismiss: () -> Unit, onSet: (Long?) -> Unit) {
                         Icon(Icons.Default.DateRange, null, Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
                         Spacer(Modifier.width(12.dp))
                         Text("Pick date & time…", style = MaterialTheme.typography.bodyLarge)
+                    }
+                    if (onRepeat != null) {
+                        // Comes back by itself after it's ticked off: no need to write it down again.
+                        val current = Repeats.of(n)
+                        Text(
+                            "Repeat", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 6.dp),
+                        )
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            (listOf<Repeat?>(null) + Repeat.entries).forEach { r ->
+                                val selected = r == current
+                                Box(
+                                    Modifier.height(44.dp).clip(CircleShape)
+                                        .background(if (selected) scheme.primary.copy(alpha = 0.14f) else scheme.surfaceContainerHighest)
+                                        .selectable(selected = selected, role = Role.RadioButton) { onRepeat(r) }
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(r?.short ?: "Never", style = MaterialTheme.typography.labelLarge, color = if (selected) scheme.primary else scheme.onSurface)
+                                }
+                            }
+                        }
+                        if (current != null) Text(
+                            "When you tick it off it comes back: ${current.label.lowercase()}." + (if (n.dueDate != null && n.reminderAt == null) " It starts " + (dueLabel(n)?.lowercase() ?: "today") + "." else ""),
+                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+                        )
                     }
                     if (!Reminders.canNotify(ctx) && Build.VERSION.SDK_INT >= 33) {
                         Text(
@@ -573,6 +705,7 @@ fun ManageFoldersSheet(vm: NotesViewModel, folders: List<String>, counts: Map<St
             onDismiss = { editing = null },
             onRename = { vm.renameFolder(f, it); editing = null },
             onDelete = { vm.deleteFolder(f); editing = null },
+            onStyle = { vm.setFolderStyle(f, it) },
         )
     }
 }

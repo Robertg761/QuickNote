@@ -43,6 +43,31 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("dynamic_color", false)
         set(v) = sp.edit().putBoolean("dynamic_color", v).apply()
 
+    /** The accent colour theme (a Palette name). */
+    var palette: String
+        get() = sp.getString("palette", "INDIGO") ?: "INDIGO"
+        set(v) = sp.edit().putString("palette", v).apply()
+
+    /** Low-stimulation mode: muted colours and no motion. */
+    var calmMode: Boolean
+        get() = sp.getBoolean("calm_mode", false)
+        set(v) = sp.edit().putBoolean("calm_mode", v).apply()
+
+    /** Multiplies the phone's text size inside the app (0.9 to 1.3). */
+    var textScale: Float
+        get() = sp.getFloat("text_scale", 1f).coerceIn(0.8f, 1.5f)
+        set(v) = sp.edit().putFloat("text_scale", v).apply()
+
+    /** Stop movement and bounce in the app's own animations. */
+    var reduceMotion: Boolean
+        get() = sp.getBoolean("reduce_motion", false)
+        set(v) = sp.edit().putBoolean("reduce_motion", v).apply()
+
+    /** The "connect Claude" card on the home screen was closed; don't show it again. */
+    var setupHintDismissed: Boolean
+        get() = sp.getBoolean("setup_hint_dismissed", false)
+        set(v) = sp.edit().putBoolean("setup_hint_dismissed", v).apply()
+
     /** File every new note into a folder automatically (Claude picks or creates one). */
     var autoFolder: Boolean
         get() = sp.getBoolean("auto_folder", true)
@@ -62,6 +87,26 @@ class Prefs(context: Context) {
     var morningMinutes: Int
         get() = sp.getInt("morning_minutes", 8 * 60)
         set(v) = sp.edit().putInt("morning_minutes", v.coerceIn(0, 24 * 60 - 1)).apply()
+
+    /** One notification each evening: what got done, and what to carry to tomorrow. */
+    var eveningWrap: Boolean
+        get() = sp.getBoolean("evening_wrap", true)
+        set(v) = sp.edit().putBoolean("evening_wrap", v).apply()
+
+    /** Minutes after midnight for the evening wrap-up (default 8:00 PM). */
+    var eveningMinutes: Int
+        get() = sp.getInt("evening_minutes", 20 * 60)
+        set(v) = sp.edit().putInt("evening_minutes", v.coerceIn(0, 24 * 60 - 1)).apply()
+
+    /** Show one older idea a day on the Now screen. */
+    var resurfaceIdeas: Boolean
+        get() = sp.getBoolean("resurface_ideas", true)
+        set(v) = sp.edit().putBoolean("resurface_ideas", v).apply()
+
+    /** The day (yyyy-MM-dd) the resurfaced idea was last answered, so there is only one a day. */
+    var resurfaceHandledDay: String
+        get() = sp.getString("resurface_day", "") ?: ""
+        set(v) = sp.edit().putString("resurface_day", v).apply()
 
     /** Folders the user created, in their chosen order (folders can also exist only on notes). */
     var folders: List<String>
@@ -83,6 +128,32 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putString("folder_rules", org.json.JSONArray().apply {
             v.forEach { put(org.json.JSONObject().put("keyword", it.keyword).put("folder", it.folder)) }
         }.toString()).apply()
+
+    /** A colour and an optional emoji per folder, keyed by the folder's lowercase name. */
+    var folderStyles: Map<String, FolderStyle>
+        get() = runCatching {
+            val o = org.json.JSONObject(sp.getString("folder_styles", "{}") ?: "{}")
+            o.keys().asSequence().associateWith { k ->
+                val v = o.getJSONObject(k)
+                FolderStyle(
+                    color = if (v.isNull("color") || !v.has("color")) null else v.optInt("color"),
+                    emoji = if (v.isNull("emoji")) null else v.optString("emoji").ifBlank { null },
+                )
+            }
+        }.getOrDefault(emptyMap())
+        set(v) = sp.edit().putString("folder_styles", org.json.JSONObject().apply {
+            v.forEach { (k, s) ->
+                put(k, org.json.JSONObject().put("color", s.color ?: org.json.JSONObject.NULL).put("emoji", s.emoji ?: org.json.JSONObject.NULL))
+            }
+        }.toString()).apply()
+
+    /** The last few things searched for, newest first. */
+    var recentSearches: List<String>
+        get() = runCatching {
+            val a = org.json.JSONArray(sp.getString("recent_searches", "[]"))
+            (0 until a.length()).map { a.getString(it) }
+        }.getOrDefault(emptyList())
+        set(v) = sp.edit().putString("recent_searches", org.json.JSONArray(v.take(6)).toString()).apply()
 
     companion object { const val DEFAULT_MODEL = "claude-haiku-5-5" }
 }

@@ -38,7 +38,7 @@ class ScreenshotTest {
 
     private val ctx: Context get() = ApplicationProvider.getApplicationContext()
 
-    private fun seed(dark: Boolean = false) {
+    private fun seed(dark: Boolean = false, key: Boolean = true) {
         val today = LocalDate.now()
         fun d(days: Long) = today.plusDays(days).toString()
         val inTwoHours = LocalDateTime.now().plusHours(2).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -54,11 +54,11 @@ class ScreenshotTest {
                 body = "Summarize the release blockers for the team.", priority = Priority.HIGH, category = "task",
                 dueDate = d(0), dueTime = "16:00", calendarEventId = 42, folder = "Work", tags = listOf("team"), state = ProcessState.PROCESSED),
             Note(id = "4", createdAt = now - 6_000_000, rawText = "groceries", title = "Groceries",
-                body = "Oat milk, lemons, coffee beans, basil", priority = Priority.LOW, category = "shopping",
+                body = "For the weekend\n- Oat milk\n- [x] Lemons\n- Coffee beans\n- Basil", priority = Priority.LOW, category = "shopping",
                 dueDate = d(1), folder = "Home", links = listOf("2"), state = ProcessState.PROCESSED),
             Note(id = "5", createdAt = now - 5_000_000, rawText = "app idea", title = "Widget that shows today's notes",
                 body = "Home-screen widget with the next three things due.", priority = Priority.MEDIUM, category = "idea",
-                folder = "App ideas", tags = listOf("quicknote", "android", "widget"), state = ProcessState.PROCESSED),
+                folder = "App ideas", tags = listOf("quicknote", "android", "widget"), pinned = true, state = ProcessState.PROCESSED),
             Note(id = "6", createdAt = now - 4_000_000, rawText = "book", title = "Read “The Design of Everyday Things”",
                 priority = Priority.LOW, category = "note", tags = listOf("quicknote"), state = ProcessState.PROCESSED),
             Note(id = "8", createdAt = now - 2_000_000, rawText = "visa", title = "Check visa rules for Japan",
@@ -71,16 +71,18 @@ class ScreenshotTest {
         )
         File(ctx.filesDir, "notes.json").writeText(JSONArray().apply { notes.forEach { put(it.toJson()) } }.toString())
         ctx.getSharedPreferences("quicknote", Context.MODE_PRIVATE).edit()
-            .putString("api_key", "sk-ant-demo")
+            .putString("api_key", if (key) "sk-ant-demo" else "")
             .putBoolean("auto_calendar", false)
             .putString("folders", JSONArray(listOf("Work", "Home", "App ideas")).toString())
+            .putString("folder_styles", """{"app ideas":{"color":4,"emoji":"💡"},"work":{"color":1,"emoji":null}}""")
+            .putString("recent_searches", JSONArray(listOf("passport", "#widget")).toString())
             .putString("theme_mode", if (dark) "DARK" else "LIGHT")
             .commit()
         Appearance.loaded = false
     }
 
-    private fun launch(dark: Boolean = false) {
-        seed(dark)
+    private fun launch(dark: Boolean = false, key: Boolean = true) {
+        seed(dark, key)
         ActivityScenario.launch(MainActivity::class.java)
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1500)
@@ -154,6 +156,31 @@ class ScreenshotTest {
         shot("11_reminder_dialog")
     }
 
+    @Test fun menu() {
+        launch()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        shot("13_menu")
+    }
+
+    @Test fun folder_colours() {
+        launch()
+        compose.onAllNodesWithText("All notes")[1].performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithContentDescription("Folder options for Home").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        shot("14_folder_colours")
+    }
+
+    @Test fun pin_note() {
+        launch()
+        compose.onNodeWithText("Call the dentist").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithText("More").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        shot("15_note_more")
+    }
+
     @Test fun new_folder_dialog() {
         launch()
         compose.onAllNodesWithText("All notes")[1].performClick()
@@ -173,8 +200,6 @@ class ScreenshotTest {
 
     @Test fun idea_web() {
         launch()
-        compose.onNodeWithContentDescription("More").performClick()
-        compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("Idea web").performClick()
         compose.mainClock.advanceTimeBy(1000)
         shot("9_idea_web")
@@ -187,5 +212,69 @@ class ScreenshotTest {
         compose.onNodeWithText("Settings").performClick()
         compose.mainClock.advanceTimeBy(1000)
         shot("7_settings_dark")
+    }
+
+    /** Day one, before any Claude key: the app opens on capture with a closable offer, not a setup wall. */
+    @Test fun first_run() {
+        launch(key = false)
+        shot("16_first_run")
+    }
+
+    /** A note's own page, here a list that can be ticked and added to. */
+    @Test fun note_page() {
+        seed()
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        scenario.onActivity { it.pageRequest.value = "4" }
+        shotWithoutIdle("17_note_page")
+    }
+
+    /** Pick for me: one thing, full screen, with an optional timer. */
+    @Test fun focus() {
+        launch()
+        compose.onNodeWithText("Pick for me").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        shot("18_focus")
+    }
+
+    @Test fun wrap_up() {
+        launch()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Wrap up the day").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        shot("19_wrap_up")
+    }
+
+    @Test fun timeline() {
+        launch()
+        compose.onNodeWithText("Timeline").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        shot("20_timeline")
+    }
+
+    /** Sage theme with larger text, to show the appearance choices. */
+    @Test fun theme_sage() {
+        seed()
+        ctx.getSharedPreferences("quicknote", Context.MODE_PRIVATE).edit()
+            .putString("palette", "SAGE").putFloat("text_scale", 1.15f).commit()
+        Appearance.loaded = false
+        ActivityScenario.launch(MainActivity::class.java)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1500)
+        shot("21_theme_sage")
+    }
+
+    @Test fun low_stimulation() {
+        seed()
+        ctx.getSharedPreferences("quicknote", Context.MODE_PRIVATE).edit().putBoolean("calm_mode", true).putBoolean("reduce_motion", true).commit()
+        Appearance.loaded = false
+        ActivityScenario.launch(MainActivity::class.java)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1500)
+        shot("22_low_stimulation")
     }
 }

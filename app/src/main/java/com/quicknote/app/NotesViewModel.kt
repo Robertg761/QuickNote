@@ -46,11 +46,21 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     /** Deleted notes, newest first. They are removed for good after [TRASH_DAYS] days. */
     val trash: StateFlow<List<Note>> = _notes.map { l -> l.filter { it.inTrash }.sortedByDescending { it.deletedAt } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    /** The note whose full page is open, or null. Kept here so it survives a rotation or a theme change. */
+    val pageRequest = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    /** Counts up each time the Now list is emptied, to play the "all clear" moment once. */
+    private val _allClear = MutableStateFlow(0)
+    val allClear: StateFlow<Int> = _allClear
+
     private val active: List<Note> get() = _notes.value.filter { !it.inTrash }
 
     private fun purgeOldTrash(list: List<Note>): List<Note> {
         val cutoff = System.currentTimeMillis() - TRASH_DAYS * 24L * 60 * 60 * 1000
-        return list.filterNot { n -> n.deletedAt?.let { it < cutoff } ?: false }
+        val old = list.filter { n -> n.deletedAt?.let { it < cutoff } ?: false }
+        val pictures = old.flatMap { it.photos }
+        if (pictures.isNotEmpty()) Thread { Photos.delete(getApplication(), pictures) }.start()
+        return list - old.toSet()
     }
 
     private val _message = MutableStateFlow<String?>(null)
@@ -63,6 +73,13 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private val _rules = MutableStateFlow(prefs.folderRules)
     val rules: StateFlow<List<FolderRule>> = _rules.asStateFlow()
 
+    private val _folderStyles = MutableStateFlow(prefs.folderStyles)
+    /** Colour and emoji per folder, keyed by lowercase folder name. */
+    val folderStyles: StateFlow<Map<String, FolderStyle>> = _folderStyles.asStateFlow()
+
+    private val _recentSearches = MutableStateFlow(prefs.recentSearches)
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
     private val _organize = MutableStateFlow(OrganizePlan())
     val organize: StateFlow<OrganizePlan> = _organize.asStateFlow()
 
@@ -72,6 +89,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         processPending()
         Reminders.rescheduleAll(ctx, _notes.value)
         Reminders.scheduleMorning(ctx, prefs)
+        Reminders.scheduleEvening(ctx, prefs)
+        Reminders.syncPinned(ctx, _notes.value)
         // The reminder notification's Done / Snooze buttons edit notes on disk; pick those up.
         NotesBus.listener = { viewModelScope.launch { reload() } }
     }
@@ -81,6 +100,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     /** Re-read notes from disk (after a reminder action changed them while the app was open). */
     suspend fun reload() = writeLock.withLock {
         _notes.value = withContext(Dispatchers.IO) { store.load() }
+        Reminders.syncPinned(ctx, _notes.value)
     }
 
     fun reloadAsync() { viewModelScope.launch { reload() } }
@@ -119,6 +139,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         saveFolders(folders.map { if (it.equals(old, ignoreCase = true)) n else it })
         _rules.value = _rules.value.map { if (it.folder.equals(old, ignoreCase = true)) it.copy(folder = n) else it }
         prefs.folderRules = _rules.value
+        _folderStyles.value[old.lowercase()]?.let { style ->
+            saveFolderStyles(_folderStyles.value - old.lowercase() + (n.lowercase() to style))
+        }
         mutate { list -> list.map { if (it.folder.equals(old, ignoreCase = true)) it.copy(folder = n) else it } }
     }
 
@@ -127,7 +150,35 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         saveFolders(allFolders(active).filterNot { it.equals(name, ignoreCase = true) })
         _rules.value = _rules.value.filterNot { it.folder.equals(name, ignoreCase = true) }
         prefs.folderRules = _rules.value
+        saveFolderStyles(_folderStyles.value - name.lowercase())
         mutate { list -> list.map { if (it.folder.equals(name, ignoreCase = true)) it.copy(folder = null) else it } }
+    }
+
+    private fun saveFolderStyles(styles: Map<String, FolderStyle>) {
+        _folderStyles.value = styles
+        prefs.folderStyles = styles
+    }
+
+    /** Gives a folder a colour (an index into [FolderPalette], or null for the automatic one) and an emoji. */
+    fun setFolderStyle(name: String, style: FolderStyle) {
+        val key = name.lowercase()
+        val emoji = style.emoji?.trim()?.takeIf { it.isNotEmpty() }?.let { lastGrapheme(it) }
+        val clean = FolderStyle(style.color?.takeIf { it in FolderPalette.indices }, emoji)
+        saveFolderStyles(if (clean == FolderStyle()) _folderStyles.value - key else _folderStyles.value + (key to clean))
+    }
+
+    /** Remembers a search so it can be offered again (newest first, no repeats). */
+    fun rememberSearch(query: String) {
+        val q = query.trim()
+        if (q.length < 2) return
+        val next = (listOf(q) + _recentSearches.value.filterNot { it.equals(q, ignoreCase = true) }).take(6)
+        _recentSearches.value = next
+        prefs.recentSearches = next
+    }
+
+    fun clearRecentSearches() {
+        _recentSearches.value = emptyList()
+        prefs.recentSearches = emptyList()
     }
 
     fun moveToFolder(id: String, folder: String?) = viewModelScope.launch {
@@ -197,7 +248,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Reminders ----------------------------------------------------------------------------
 
     fun setReminder(id: String, at: Long?) = viewModelScope.launch {
-        mutate { list -> list.map { if (it.id == id) it.copy(reminderAt = at) else it } }
+        mutate { list -> list.map { if (it.id == id) it.copy(reminderAt = at, reminderAuto = false) else it } }
         val n = get(id) ?: return@launch
         if (at == null) Reminders.cancel(ctx, id) else Reminders.schedule(ctx, n)
         _message.value = if (at == null) "Reminder removed" else "Reminder set for ${reminderLabel(at)}"
@@ -206,20 +257,49 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun consumeMessage() { _message.value = null }
 
     private suspend fun mutate(block: (List<Note>) -> List<Note>) = writeLock.withLock {
+        val before = _notes.value
         _notes.update(block)
         withContext(Dispatchers.IO) { store.save(_notes.value) }
+        // Keep the lasting "pinned" notifications in step with the notes they show.
+        if (before.any { it.inShade } || _notes.value.any { it.inShade }) Reminders.syncPinned(ctx, _notes.value)
     }
 
     private fun get(id: String) = _notes.value.firstOrNull { it.id == id }
 
-    fun addNote(text: String) {
+    /**
+     * Saves a new note. [spotted] is the date the capture bar showed as understood: the note has it
+     * (and its reminder) from the first moment, with or without Claude.
+     */
+    fun addNote(text: String, spotted: DateSpotter.Spotted? = null, noDate: Boolean = false) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
-        val note = FolderRules.apply(Note(rawText = trimmed), _rules.value)
+        var note = FolderRules.apply(
+            Note(rawText = trimmed, dueDate = spotted?.dueDate, dueTime = spotted?.dueTime, noDate = noDate && spotted == null), _rules.value)
+        if (spotted != null && prefs.autoReminder) autoReminderAt(note)?.let { note = note.copy(reminderAt = it, reminderAuto = true) }
         viewModelScope.launch {
             mutate { listOf(note) + it }
+            if (note.hasUpcomingReminder) Reminders.schedule(ctx, note)
             process(note.id)
         }
+    }
+
+    /** What automatic filing just did to a note, so it can be shown and taken back. */
+    data class Receipt(val noteId: String, val text: String, val filed: Boolean, val reminded: Boolean)
+    @Volatile var lastReceipt: Receipt? = null
+        private set
+
+    /** Takes back what the receipt describes: the note leaves the folder and loses the reminder it was given. */
+    fun undoReceipt(r: Receipt) = viewModelScope.launch {
+        mutate { list ->
+            list.map {
+                if (it.id != r.noteId) it
+                else it.copy(
+                    folder = if (r.filed) null else it.folder,
+                    reminderAt = if (r.reminded) null else it.reminderAt, reminderAuto = if (r.reminded) false else it.reminderAuto,
+                )
+            }
+        }
+        if (r.reminded) Reminders.cancel(ctx, r.noteId)
     }
 
     /**
@@ -256,7 +336,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     mutate { list ->
                         list.map { n ->
-                            if (n.id != id) n else {
+                            if (n.id != id) n
+                            // The note was changed by hand while Claude was thinking: keep those words, add these as written.
+                            else if (n.title != original.title || n.body != original.body) asWritten(n).copy(edited = n.edited)
+                            else {
                                 val merged = n.copy(
                                     title = r.title.ifBlank { n.displayTitle }, body = r.body,
                                     rawText = (n.rawText.trim() + "\n" + extra).trim(),
@@ -285,9 +368,19 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     /** Retry everything that hasn't been organized yet (e.g. captured offline or before the key was set). */
     fun processPending() {
         viewModelScope.launch {
-            active.filter { it.state != ProcessState.PROCESSED }.forEach { process(it.id) }
+            val waiting = active.filter { it.state != ProcessState.PROCESSED }
+            if (waiting.size <= 1) { waiting.forEach { process(it.id) }; return@launch }
+            // Many at once (Claude was just connected, or the phone came back online): one summary
+            // at the end instead of a receipt per note chasing the last one off the screen.
+            bulkFiled.set(0)
+            bulk = true
+            try { waiting.forEach { process(it.id) } } finally { bulk = false }
+            val n = bulkFiled.get()
+            if (n > 0) _message.value = "Tidied your waiting notes and filed $n into folders"
         }
     }
+    @Volatile private var bulk = false
+    private val bulkFiled = java.util.concurrent.atomic.AtomicInteger(0)
 
     fun reprocess(id: String) {
         viewModelScope.launch {
@@ -299,19 +392,29 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun process(id: String, force: Boolean = false) {
         val key = prefs.apiKey
         if (key.isBlank()) {
-            mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.PENDING, error = "Add your Claude API key in Settings to organize notes.") else it } }
+            // Not an error: the note is kept exactly as written and tidied later if Claude is ever connected.
+            if (get(id)?.error != NO_KEY) mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.PENDING, error = NO_KEY) else it } }
             return
         }
         synchronized(inFlight) { if (!inFlight.add(id)) return }
         try {
-            val note = get(id) ?: return
+            // A note edited by hand is tidied from the words as they are now, not from the first draft.
+            val note = (get(id) ?: return).let { if (it.edited) it.copy(rawText = (it.title + "\n" + it.body).trim()) else it }
             if (note.state == ProcessState.PROCESSED && !force) return
+            if (note.rawText.isBlank()) return
             val organized = withContext(Dispatchers.IO) {
                 val events = if (prefs.calendarContext && CalendarHelper.hasPermission(ctx)) {
                     val today = LocalDate.now()
                     CalendarHelper.describe(CalendarHelper.eventsBetween(ctx, today, today.plusDays(7)))
                 } else null
                 ClaudeOrganizer(key, prefs.model).organize(note, events, allFolders(active), NoteLinks(active).candidates(note))
+            }.let { o ->
+                // A date the capture bar already showed is kept unless Claude read a different one.
+                when {
+                    note.noDate -> o.copy(dueDate = null, dueTime = null, wantsCalendar = false) // "Don't set a date" still stands
+                    o.dueDate == null && note.dueDate != null -> o.copy(dueDate = note.dueDate, dueTime = note.dueTime)
+                    else -> o
+                }
             }
             var final = organized
             if (prefs.autoCalendar && organized.wantsCalendar && organized.calendarEventId == null) {
@@ -333,25 +436,41 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 else -> null
             }
             // A note with a date gets its reminder without anyone having to remember to set one.
-            val autoAt = if (prefs.autoReminder && current?.reminderAt == null && current?.done != true) autoReminderAt(final) else null
+            // A reminder given at capture follows the date if Claude corrected it; one the user set is left alone.
+            val wasAuto = current?.reminderAt != null && current.reminderAuto
+            val autoAt = if (prefs.autoReminder && (current?.reminderAt == null || wasAuto) && current?.done != true) autoReminderAt(final) else null
             mutate { list ->
                 list.map {
                     // Keep what the user set while Claude was working (done, reminder, trash).
-                    if (it.id == id) final.copy(
-                        done = it.done, folder = it.folder ?: autoFolder, reminderAt = it.reminderAt ?: autoAt,
-                        deletedAt = it.deletedAt, suggestedFolder = null,
-                    ) else it
+                    if (it.id != id) it else {
+                        val follow = wasAuto && it.reminderAt == current?.reminderAt && !it.done && autoAt != null
+                        val at = if (follow) autoAt else it.reminderAt ?: autoAt
+                        val merged = final.copy(
+                            done = it.done, doneAt = it.doneAt, folder = it.folder ?: autoFolder,
+                            reminderAt = at, reminderAuto = if (at != null && at == autoAt) true else it.reminderAuto,
+                            pinned = it.pinned, inShade = it.inShade, photos = it.photos, repeat = it.repeat,
+                            deletedAt = it.deletedAt, suggestedFolder = null, edited = false,
+                        )
+                        // Words changed by hand while Claude was working always win over Claude's version.
+                        if (it.title != note.title || it.body != note.body || (it.edited && !note.edited))
+                            merged.copy(title = it.title, body = it.body, rawText = it.rawText, edited = it.edited)
+                        else merged
+                    }
                 }
             }
             val saved = get(id)
             val reminded = autoAt != null && saved?.reminderAt == autoAt
-            if (reminded && saved != null) Reminders.schedule(ctx, saved)
+            if (saved != null) Reminders.schedule(ctx, saved) // also clears an alarm that no longer applies
             val filed = current?.folder == null && byRule == null && autoFolder != null
             val parts = listOfNotNull(
                 if (filed) "Filed in $autoFolder" else null,
                 if (reminded) (if (filed) "reminder " else "Reminder set for ") + reminderLabel(autoAt!!) else null,
             )
-            if (parts.isNotEmpty()) _message.value = parts.joinToString(" · ")
+            if (bulk) { if (filed) bulkFiled.incrementAndGet() }
+            else if (parts.isNotEmpty()) {
+                lastReceipt = Receipt(id, parts.joinToString(" · "), filed = filed, reminded = reminded)
+                _message.value = RECEIPT
+            }
         } catch (e: OrganizerException) {
             mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.FAILED, error = e.message) else it } }
         } catch (e: Exception) {
@@ -364,12 +483,150 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleDone(id: String) = viewModelScope.launch {
         val now = System.currentTimeMillis()
         val hadNow = pickNow(active).isNotEmpty()
-        mutate { list -> list.map { if (it.id == id) it.copy(done = !it.done, doneAt = if (it.done) null else now) else it } }
+        // Finishing a note also unpins it; a pin is for things still waiting.
+        var rolled: Note? = null
+        mutate { list ->
+            list.flatMap {
+                if (it.id != id) listOf(it)
+                else if (it.done) listOf(it.copy(done = false, doneAt = null))
+                else {
+                    // A repeating note moves on to its next day; this round is kept as a finished copy.
+                    val roll = Repeats.roll(it, now)
+                    if (roll != null) { rolled = roll.first; lastRoll = it to roll.second.id; listOf(roll.first, roll.second) }
+                    else listOf(it.copy(done = true, doneAt = now, pinned = false, inShade = false))
+                }
+            }
+        }
         val n = get(id) ?: return@launch
+        if (rolled != null) Reminders.cancel(ctx, id) // today's notification goes; its Done button must not roll it again
         Reminders.schedule(ctx, n) // cancels when done, re-arms when reopened
+        val back = rolled?.dueLocalDate
         // A small pat on the back when the last thing on the Now list is finished.
-        if (n.done && hadNow && pickNow(active).isEmpty()) _message.value = "That's everything for now. Nice work."
+        if ((n.done || back != null) && hadNow && pickNow(active).isEmpty()) {
+            _allClear.value += 1
+            _message.value = "That's everything for now. Nice work."
+        } else if (back != null) {
+            _message.value = ROLLED_MESSAGE + "Done. Next one: " + DateSpotter.Spotted(back, null, emptyList()).label()
+        }
     }
+
+    /** "Break it down": asks Claude for a few small first steps and adds them to the note as a checklist. */
+    fun breakDown(id: String) {
+        val key = prefs.apiKey
+        if (key.isBlank()) { _message.value = "Breaking a task into steps needs Claude. Connect it in Settings."; return }
+        viewModelScope.launch {
+            val before = get(id) ?: return@launch
+            synchronized(inFlight) { if (!inFlight.add(id)) return@launch }
+            try {
+                // Shown as busy while Claude thinks, so the words can't be changed underneath it.
+                mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.PENDING, error = null) else it } }
+                val steps = withContext(Dispatchers.IO) { ClaudeOrganizer(key, prefs.model).breakDown(before) }
+                mutate { list ->
+                    list.map { n ->
+                        if (n.id != id) n
+                        else if (steps.isEmpty()) n.copy(state = before.state, error = before.error)
+                        else {
+                            val text = n.displayBody.trim().takeIf { it != n.displayTitle.trim() }.orEmpty()
+                            val added = steps.joinToString("\n") { "- [ ] $it" }
+                            n.copy(
+                                title = n.displayTitle, body = listOf(text, added).filter { it.isNotBlank() }.joinToString("\n"),
+                                category = if (n.isAction) n.category else "task",
+                                edited = true, state = ProcessState.PROCESSED, error = null,
+                            )
+                        }
+                    }
+                }
+                _message.value = if (steps.isEmpty()) "Claude had no steps to add for this one." else "Added ${steps.size} small steps"
+            } catch (e: Exception) {
+                mutate { list -> list.map { if (it.id == id) it.copy(state = before.state, error = before.error) else it } }
+                _message.value = "Couldn't break it down. " + (e.message ?: "Claude couldn't be reached.")
+            } finally {
+                synchronized(inFlight) { inFlight.remove(id) }
+            }
+        }
+    }
+
+    /** Attaches a picked picture to a note (it is copied into the app, so it stays even if the original goes). */
+    fun addPhoto(id: String, uri: android.net.Uri) = viewModelScope.launch {
+        val name = withContext(Dispatchers.IO) { Photos.import(ctx, uri) }
+        if (name == null) { _message.value = "That picture couldn't be opened."; return@launch }
+        mutate { list -> list.map { if (it.id == id) it.copy(photos = it.photos + name) else it } }
+        if (get(id)?.photos?.contains(name) != true) withContext(Dispatchers.IO) { Photos.delete(ctx, listOf(name)) } // the note went away meanwhile
+    }
+
+    fun removePhoto(id: String, name: String) = viewModelScope.launch {
+        mutate { list -> list.map { if (it.id == id) it.copy(photos = it.photos - name) else it } }
+        withContext(Dispatchers.IO) { Photos.delete(ctx, listOf(name)) }
+    }
+
+    /** The last repeating note that was ticked: how it was before, and the id of the finished copy made for it. */
+    private var lastRoll: Pair<Note, String>? = null
+
+    /** Takes back the tick on a repeating note: it returns to how it was and the finished copy goes. */
+    fun undoRoll() = viewModelScope.launch {
+        val (before, finishedId) = lastRoll ?: return@launch
+        lastRoll = null
+        mutate { list -> list.filterNot { it.id == finishedId }.map { if (it.id == before.id) before else it } }
+        Reminders.schedule(ctx, before)
+    }
+
+    /** Makes a note come back after it is ticked off ([repeat] null stops that). A repeating note needs a day to start from. */
+    fun setRepeat(id: String, repeat: Repeat?) = viewModelScope.launch {
+        mutate { list ->
+            list.map {
+                if (it.id != id) it
+                else it.copy(repeat = repeat?.name, dueDate = it.dueDate ?: if (repeat != null && it.reminderAt == null) LocalDate.now().toString() else null)
+            }
+        }
+    }
+
+    // ---- Focus: one thing, an optional timer --------------------------------------------------
+
+    /** The evening wrap-up sheet is asked for (from its notification or the menu). */
+    val wrapUpRequest = androidx.compose.runtime.mutableStateOf(false)
+
+    /** The note being focused on, or null. */
+    val focusRequest = androidx.compose.runtime.mutableStateOf<String?>(null)
+    /** When the running focus timer ends (epoch millis), or null when none is running. */
+    val focusEndsAt = androidx.compose.runtime.mutableStateOf<Long?>(null)
+    /** The length chosen for the focus timer, and whether it has just run out. Here so a rotation keeps them. */
+    val focusMinutes = androidx.compose.runtime.mutableIntStateOf(25)
+    val focusFinished = androidx.compose.runtime.mutableStateOf(false)
+    /** Notes already offered by "Pick for me" this time round, so "Another one" moves on. */
+    private val offered = mutableSetOf<String>()
+
+    /** Chooses one thing to do and opens it in Focus. False when there is nothing to pick. */
+    fun pickForMe(another: Boolean = false): Boolean {
+        if (!another) offered.clear()
+        var pick = pickOne(active, offered)
+        if (pick == null && offered.isNotEmpty()) { offered.clear(); pick = pickOne(active, offered) } // went all the way round
+        if (pick == null) { _message.value = "Nothing waiting to be done. Enjoy it."; return false }
+        offered.add(pick.id)
+        stopFocusTimer()
+        focusFinished.value = false
+        focusRequest.value = pick.id
+        return true
+    }
+
+    fun focusOn(id: String) { offered.clear(); stopFocusTimer(); focusRequest.value = id }
+
+    fun startFocusTimer(minutes: Int, title: String) {
+        val at = System.currentTimeMillis() + minutes * 60_000L
+        focusMinutes.intValue = minutes
+        focusFinished.value = false
+        focusEndsAt.value = at
+        Reminders.scheduleFocusEnd(ctx, at, title)
+    }
+
+    fun stopFocusTimer() {
+        Reminders.cancelFocusEnd(ctx) // the alarm and any "Time's up" notification already showing
+        focusEndsAt.value = null
+    }
+
+    /** The timer ran out while the screen was showing it: the screen says so, no notification needed. */
+    fun focusTimerRanOut() { stopFocusTimer(); focusFinished.value = true }
+
+    fun closeFocus() { stopFocusTimer(); focusFinished.value = false; focusRequest.value = null }
 
     /** Gives a note a fresh date ([days] from today, same time of day) and a matching reminder. */
     fun reschedule(id: String, days: Long) = viewModelScope.launch {
@@ -380,7 +637,12 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                     // A time that has already gone by today is dropped rather than kept as "late" again.
                     val keepTime = n.dueLocalTime?.let { days > 0 || it.isAfter(java.time.LocalTime.now()) } ?: false
                     val moved = n.copy(dueDate = date.toString(), dueTime = if (keepTime) n.dueTime else null, reviewedAt = System.currentTimeMillis())
-                    moved.copy(reminderAt = if (prefs.autoReminder) autoReminderAt(moved) else null)
+                    // With automatic reminders off, a reminder set by hand moves to the new day at its own time.
+                    val byHand = n.reminderAt?.let {
+                        java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+                            .let { t -> date.atTime(t).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }
+                    }?.takeIf { it > System.currentTimeMillis() }
+                    moved.copy(reminderAt = if (prefs.autoReminder) autoReminderAt(moved) ?: byHand else byHand)
                 }
             }
         }
@@ -390,15 +652,78 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Takes the date and reminder off a note, so it rests in All until it is wanted again. */
+    fun unschedule(id: String) = viewModelScope.launch {
+        // Its calendar event goes too: without a date there would be no way left to remove it.
+        get(id)?.calendarEventId?.let { evId -> withContext(Dispatchers.IO) { CalendarHelper.deleteEvent(ctx, evId) } }
+        mutate { list ->
+            list.map {
+                if (it.id == id) it.copy(dueDate = null, dueTime = null, reminderAt = null, calendarEventId = null, wantsCalendar = false, reviewedAt = System.currentTimeMillis())
+                else it
+            }
+        }
+        Reminders.cancel(ctx, id)
+        _message.value = "Date removed. It's resting in All."
+    }
+
+    /** Turns an idea or plain note into something to do: it gets a tick circle and can show up in Now. */
+    fun makeAction(id: String) = viewModelScope.launch {
+        mutate { list -> list.map { if (it.id == id) it.copy(category = "task") else it } }
+        _message.value = "It's a to-do now"
+    }
+
+    /** Pins a note to the top of Now, or lets it go back to its usual place. */
+    fun togglePin(id: String) = viewModelScope.launch {
+        mutate { list -> list.map { if (it.id == id) it.copy(pinned = !it.pinned, inShade = false) else it } }
+        val n = get(id) ?: return@launch
+        _message.value = if (n.pinned) PINNED_MESSAGE + id else "Unpinned"
+    }
+
+    /** Keeps a pinned note in the notification shade until it is done or unpinned, or takes it out again. */
+    fun setInShade(id: String, on: Boolean) = viewModelScope.launch {
+        mutate { list -> list.map { if (it.id == id) it.copy(inShade = on && it.pinned && !it.done) else it } }
+        // Without permission nothing would show, so ask; the answer comes back to notificationPermissionAnswered.
+        if (on && !Reminders.canNotify(ctx)) _message.value = ASK_NOTIFICATIONS
+    }
+
+    /** After the notification permission prompt: show the pinned notes, or undo the request and say why. */
+    fun notificationPermissionAnswered() = viewModelScope.launch {
+        if (Reminders.canNotify(ctx)) { reload(); return@launch }
+        if (_notes.value.none { it.inShade }) return@launch
+        mutate { list -> list.map { if (it.inShade) it.copy(inShade = false) else it } }
+        _message.value = "Allow notifications for QuickNote in your phone's settings to keep notes there."
+    }
+
     /** Weekly sweep: keep an old note as it is and don't ask about it again for a while. */
     fun keepInSweep(id: String) = viewModelScope.launch {
         val now = System.currentTimeMillis()
         mutate { list -> list.map { if (it.id == id) it.copy(reviewedAt = now) else it } }
     }
 
+    /** The note page's autosave: only the words change, everything else about the note is left alone. */
+    fun saveText(id: String, title: String, body: String) = viewModelScope.launch {
+        mutate { list ->
+            list.map { if (it.id == id) it.copy(title = title, body = body, edited = true, state = ProcessState.PROCESSED, error = null) else it }
+        }
+    }
+
+    /** Ticks or unticks one line of a list note. */
+    fun toggleItem(id: String, line: Int) = viewModelScope.launch {
+        mutate { list ->
+            list.map {
+                if (it.id == id) it.copy(
+                    title = it.displayTitle, body = Checklist.toggle(it.displayBody, line),
+                    edited = true, state = ProcessState.PROCESSED, error = null,
+                ) else it
+            }
+        }
+    }
+
     fun update(edited: Note) = viewModelScope.launch {
-        mutate { list -> list.map { if (it.id == edited.id) edited else it } }
-        Reminders.schedule(ctx, edited)
+        // Saved by hand in the details sheet: these words stand, and Claude won't rewrite them later.
+        val kept = edited.copy(edited = true, state = ProcessState.PROCESSED, error = null)
+        mutate { list -> list.map { if (it.id == kept.id) kept else it } }
+        Reminders.schedule(ctx, kept)
     }
 
     fun setPriority(id: String, p: Priority) = viewModelScope.launch {
@@ -463,12 +788,14 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         if (!n.inTrash) return@launch
         n.calendarEventId?.let { evId -> withContext(Dispatchers.IO) { CalendarHelper.deleteEvent(ctx, evId) } }
         mutate { list -> list.filterNot { it.id == id } }
+        withContext(Dispatchers.IO) { Photos.delete(ctx, n.photos) }
     }
 
     fun emptyTrash() = viewModelScope.launch {
         val gone = _notes.value.filter { it.inTrash }
         withContext(Dispatchers.IO) { gone.forEach { n -> n.calendarEventId?.let { CalendarHelper.deleteEvent(ctx, it) } } }
         mutate { list -> list.filterNot { it.inTrash } }
+        withContext(Dispatchers.IO) { Photos.delete(ctx, gone.flatMap { it.photos }) }
         _message.value = "Trash emptied"
     }
 
@@ -524,20 +851,74 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         private const val DAY_MS = 24L * 60 * 60 * 1000
         const val SWEEP_AFTER_DAYS = 14
         const val NOW_MAX = 3
+        /** A message that starts with this is "note pinned"; the note's id follows. */
+        /** Marks a note that is waiting only because no Claude key is set (also the old wording, so older notes match). */
+        const val NO_KEY = "Add your Claude API key in Settings to organize notes."
+        const val RECEIPT = "RECEIPT"
+        const val ROLLED_MESSAGE = "ROLLED:"
+        const val PINNED_MESSAGE = "PINNED:"
+        /** A message asking the screen to request the notification permission. */
+        const val ASK_NOTIFICATIONS = "ASK_NOTIFICATIONS"
 
         /**
-         * The Now list: just-captured notes, then at most [NOW_MAX] things that matter right now.
-         * Today's items come first (earliest time first), then things carried over, then high priority.
+         * The last visible character of [s], keeping multi-part emoji (flags, skin tones, families)
+         * whole. The last one, so typing a new emoji into a one-emoji box replaces the old one.
+         */
+        fun lastGrapheme(s: String): String {
+            val breaks = android.icu.text.BreakIterator.getCharacterInstance()
+            breaks.setText(s)
+            val end = breaks.last()
+            val start = breaks.previous()
+            return if (start == android.icu.text.BreakIterator.DONE) s else s.substring(start, end)
+        }
+
+        /**
+         * The Now list: pinned notes, just-captured notes, then at most [NOW_MAX] things that matter
+         * right now. Today's items come first (earliest time first), then things carried over, then
+         * high priority. Pinned notes are always shown and don't use up the [NOW_MAX] places.
          */
         fun pickNow(list: List<Note>, nowMs: Long = System.currentTimeMillis(), today: LocalDate = LocalDate.now()): List<Note> {
             val open = list.filter { !it.done && !it.inTrash }
-            val fresh = open.filter { it.state != ProcessState.PROCESSED && it.title.isBlank() }
-            val rest = open.filter { n -> fresh.none { it.id == n.id } }
+            val pinned = open.filter { it.pinned }
+            val fresh = open.filter { !it.pinned && it.state != ProcessState.PROCESSED && it.title.isBlank() && it.error != NO_KEY }
+            val rest = open.filter { n -> !n.pinned && fresh.none { it.id == n.id } }
             val dueToday = rest.filter { it.dueLocalDate == today && !it.isLate(nowMs) }.sortedWith(byDueTime.thenBy { it.priority.ordinal })
             val late = rest.filter { it.isLate(nowMs) }.sortedByDescending { it.dueAtMillis ?: it.reminderAt ?: 0L }
-            val high = rest.filter { it.dueLocalDate == null && it.priority == Priority.HIGH && !it.isLate(nowMs) }
-            return fresh + (dueToday + late + high).take(NOW_MAX)
+            val high = rest.filter { it.isAction && it.dueLocalDate == null && it.priority == Priority.HIGH && !it.isLate(nowMs) }
+            return pinned + fresh + (dueToday + late + high).take(NOW_MAX)
         }
+
+        /**
+         * "Pick for me": the single thing most worth doing now. Pinned things first, then what has
+         * slipped, what is due today, what is marked important, and finally the oldest open to-do.
+         */
+        fun pickOne(list: List<Note>, skip: Set<String> = emptySet(), nowMs: Long = System.currentTimeMillis(), today: LocalDate = LocalDate.now()): Note? {
+            val open = list.filter { !it.done && !it.inTrash && it.isAction && it.id !in skip }
+            val future = open.filter { it.dueLocalDate?.isAfter(today) == true }
+            val nowish = open - future.toSet()
+            return nowish.firstOrNull { it.pinned }
+                ?: nowish.filter { it.isLate(nowMs) }.maxByOrNull { it.dueAtMillis ?: it.reminderAt ?: 0L }
+                ?: nowish.filter { it.dueLocalDate == today }.sortedWith(byDueTime.thenBy { it.priority.ordinal }).firstOrNull()
+                ?: nowish.filter { it.priority == Priority.HIGH }.minByOrNull { it.createdAt }
+                ?: nowish.minWithOrNull(compareBy<Note> { it.priority.ordinal }.thenBy { it.createdAt })
+                ?: future.minWithOrNull(compareBy<Note> { it.dueLocalDate }.then(byDueTime))
+                // Without Claude nothing is marked as a to-do yet, so plain captured notes count too.
+                ?: list.filter { !it.done && !it.inTrash && it.state != ProcessState.PROCESSED && it.category == "note" && it.id !in skip }
+                    .minByOrNull { it.createdAt }
+        }
+
+        /**
+         * One older idea to look at again today: something to remember (not a to-do) that has sat
+         * for a month. The same one all day, a different one tomorrow.
+         */
+        fun resurface(list: List<Note>, today: LocalDate = LocalDate.now(), nowMs: Long = System.currentTimeMillis()): Note? {
+            val cutoff = nowMs - RESURFACE_AFTER_DAYS * DAY_MS
+            val old = list.filter { !it.done && !it.inTrash && !it.isAction && !it.pinned && maxOf(it.createdAt, it.reviewedAt ?: 0L) < cutoff }
+                .sortedBy { it.createdAt }
+            if (old.isEmpty()) return null
+            return old[(today.toEpochDay() % old.size).toInt()]
+        }
+        const val RESURFACE_AFTER_DAYS = 30L
 
         /** Open notes with no date that have sat untouched for two weeks: the weekly sweep's pile. */
         fun sweepCandidates(list: List<Note>, nowMs: Long = System.currentTimeMillis()): List<Note> {
@@ -576,6 +957,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         /** Open before done; high before low; dated items soonest first; then newest. */
         fun sorted(list: List<Note>): List<Note> = list.sortedWith(
             compareBy<Note> { it.done }
+                .thenBy { !it.pinned }
                 .thenBy { it.priority.ordinal }
                 .thenBy { it.dueLocalDate ?: LocalDate.MAX }
                 .thenByDescending { it.createdAt }

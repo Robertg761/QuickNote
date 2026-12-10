@@ -77,6 +77,48 @@ class RemindersLogicTest {
         assertEquals(listOf("just said", "recap", "untimed today", "late"), picked)
     }
 
+    @Test fun pinnedNotesLeadNowWithoutUsingItsPlaces() {
+        val t = ms(now)
+        val today = now.toLocalDate()
+        fun n(title: String, date: String? = null, pinned: Boolean = false, done: Boolean = false) =
+            Note(rawText = title, title = title, dueDate = date, pinned = pinned, done = done, state = ProcessState.PROCESSED)
+        val list = listOf(
+            n("a", "2026-03-10"), n("b", "2026-03-10"), n("c", "2026-03-10"), n("d", "2026-03-10"),
+            n("pinned idea", pinned = true), n("pinned but done", pinned = true, done = true),
+        )
+        val picked = NotesViewModel.pickNow(list, t, today).map { it.displayTitle }
+        assertEquals("pinned idea", picked.first())
+        assertEquals(1 + NotesViewModel.NOW_MAX, picked.size)
+        assertFalse("pinned but done" in picked)
+        // In the full list, pinned open notes come before everything else that is open.
+        assertEquals("pinned idea", NotesViewModel.sorted(list).first().displayTitle)
+    }
+
+    @Test fun ideasAreNotToDosUntilTheyGetADate() {
+        assertFalse(Note(rawText = "x", category = "idea").isAction)
+        assertFalse(Note(rawText = "x").isAction) // a plain note
+        assertFalse(Note(rawText = "x", category = "journal").isAction)
+        assertTrue(Note(rawText = "x", category = "task").isAction)
+        assertTrue(Note(rawText = "x", category = "shopping").isAction)
+        assertTrue(Note(rawText = "x", category = "idea", dueDate = "2026-03-12").isAction)
+        assertTrue(Note(rawText = "x", category = "note", reminderAt = 5L).isAction)
+        // An important idea still stays out of Now: Now is for things to do.
+        val t = ms(now)
+        val idea = Note(rawText = "big idea", title = "big idea", category = "idea", priority = Priority.HIGH, state = ProcessState.PROCESSED)
+        val task = Note(rawText = "big task", title = "big task", category = "task", priority = Priority.HIGH, state = ProcessState.PROCESSED)
+        assertEquals(listOf("big task"), NotesViewModel.pickNow(listOf(idea, task), t, now.toLocalDate()).map { it.displayTitle })
+    }
+
+    @Test fun searchCanBeLimitedToOneFolder() {
+        val home = Note(rawText = "x", folder = "Home")
+        val work = Note(rawText = "y", folder = "Work")
+        val f = SearchFilters(folder = "home")
+        assertTrue(f.matches(home))
+        assertFalse(f.matches(work))
+        assertFalse(f.matches(Note(rawText = "z")))
+        assertEquals(1, f.count)
+    }
+
     @Test fun sweepFindsOldUndatedNotesOnly() {
         val t = ms(now)
         val day = 24L * 60 * 60 * 1000
