@@ -8,7 +8,7 @@ Your notes and settings stay when you update.
 - **Simpler cards.** Each note shows its title, a line of text and its folder. Tags are still there in search and in a note's details. Notes that aren't to-dos no longer have their own icon, and the sections are now called **To do** and **Notes**.
 - **A tidier note page.** The buttons at the bottom always fit: **Add to this**, **Remind**, and **⋯** for photo, break it down, folder, pin, share, details and delete. Connected notes sit right under the text, and the list tip only shows in an empty note.
 
-## Earlier: 
+## Earlier: QuickNote 1.11
 
 Your notes and settings stay when you update.
 
