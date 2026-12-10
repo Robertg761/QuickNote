@@ -98,7 +98,7 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
 
     // What the phone understood about "when", shown while typing so nothing is a surprise later.
     var ignoreDate by remember { mutableStateOf(false) }
-    if (text.isEmpty() && ignoreDate) ignoreDate = false
+    LaunchedEffect(text.isEmpty()) { if (text.isEmpty()) ignoreDate = false }
     val spotted = remember(text, ignoreDate) { if (ignoreDate) null else DateSpotter.spot(text) }
     val twentyFour = android.text.format.DateFormat.is24HourFormat(ctx)
 
@@ -107,7 +107,7 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
     fun submit() {
         if (text.isBlank()) return
         if (listening) speech.cancel()
-        vm.addNote(text, spotted)
+        vm.addNote(text, spotted, noDate = ignoreDate)
         ghost = text
         text = ""
         prefix = ""
@@ -291,7 +291,7 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
                     if (spotted != null) last = spotted
                     val label = last?.label(twentyFourHour = twentyFour).orEmpty()
                     Row(
-                        Modifier.padding(start = 14.dp, end = 12.dp, bottom = 10.dp).height(36.dp).clip(CircleShape)
+                        Modifier.padding(start = 14.dp, end = 12.dp, bottom = 8.dp).height(44.dp).clip(CircleShape)
                             .background(scheme.primary.copy(alpha = 0.1f)).padding(start = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -299,7 +299,7 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
                         Spacer(Modifier.width(6.dp))
                         Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.primary, maxLines = 1)
                         Box(
-                            Modifier.size(36.dp).clip(CircleShape).clickable(onClickLabel = "Don't set a date", role = Role.Button) { ignoreDate = true },
+                            Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = "Don't set a date", role = Role.Button) { ignoreDate = true },
                             contentAlignment = Alignment.Center,
                         ) { Icon(Icons.Default.Close, "Don't set a date", tint = scheme.primary, modifier = Modifier.size(16.dp)) }
                     }

@@ -53,7 +53,7 @@ fun ChecklistRows(items: List<Checklist.Item>, max: Int, onToggle: (Int) -> Unit
             Row(
                 Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
                     .toggleable(value = item.checked, role = Role.Checkbox, onValueChange = { onToggle(item.line) })
-                    .heightIn(min = 40.dp).padding(vertical = 6.dp),
+                    .heightIn(min = 44.dp).padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -98,7 +98,8 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
     LaunchedEffect(noteId) { focusManager.clearFocus() } // the capture bar lets go of the keyboard
 
     var title by remember(noteId) { mutableStateOf(n.displayTitle) }
-    var body by remember(noteId) { mutableStateOf(n.displayBody) }
+    // A one-line note is its own title; don't show the same sentence twice.
+    var body by remember(noteId) { mutableStateOf(n.displayBody.takeIf { it.trim() != n.displayTitle.trim() }.orEmpty()) }
     // The text as last saved from here, and the note's stored text at that moment, to tell a change
     // made elsewhere (Claude finishing its tidy-up) from our own.
     var baseTitle by remember(noteId) { mutableStateOf(title) }
@@ -114,7 +115,7 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
     }
     LaunchedEffect(n.title, n.body) {
         if ((n.title != seenTitle || n.body != seenBody) && title == baseTitle && body == baseBody) {
-            title = n.displayTitle; body = n.displayBody
+            title = n.displayTitle; body = n.displayBody.takeIf { it.trim() != n.displayTitle.trim() }.orEmpty()
             baseTitle = title; baseBody = body; seenTitle = n.title; seenBody = n.body
         }
     }
@@ -123,7 +124,13 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
     DisposableEffect(noteId) { onDispose { saveNow() } }
     BackHandler { saveNow(); onClose() }
 
-    val items = remember(body) { Checklist.items(body) }
+    // While Claude is tidying this note or working an addition into it, the words wait: typing
+    // into a text that is about to be replaced is how words get lost.
+    val busy = n.state == ProcessState.PENDING && n.error == null
+
+    val allItems = remember(body) { Checklist.items(body) }
+    val tickable = allItems.size >= 2 && Checklist.tickable(n.copy(body = body, edited = true))
+    val items = if (tickable) allItems else emptyList()
     val isList = items.size >= 2
     var asText by remember(noteId) { mutableStateOf(false) }
     var newItem by remember(noteId) { mutableStateOf("") }
@@ -148,13 +155,13 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { saveNow(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 Spacer(Modifier.weight(1f))
-                Text(if (dirty) "Saving…" else "Saved", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                Text(if (busy) "Claude is tidying this…" else if (dirty) "Saving…" else "Saved", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = { saveNow(); onDetails(n.copy(title = title, body = body)) }) { Text("Details") }
             }
 
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
-                PageField(title, { title = it }, "Title", titleStyle, singleLine = false)
+                PageField(title, { title = it.replace("\n", " ") }, "Title", titleStyle, singleLine = false, readOnly = busy)
                 val facts = listOfNotNull(
                     dueLabel(n),
                     n.reminderAt?.takeIf { it > System.currentTimeMillis() && n.dueLocalDate == null }?.let { "Reminder " + reminderLabel(it) },
@@ -177,7 +184,7 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
                         )
                         Spacer(Modifier.height(10.dp))
                     }
-                    ChecklistRows(items, max = Int.MAX_VALUE, onToggle = { body = Checklist.toggle(body, it) })
+                    ChecklistRows(items, max = Int.MAX_VALUE, onToggle = { if (!busy) body = Checklist.toggle(body, it) })
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Add, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(12.dp))
@@ -192,8 +199,11 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
                     }
                     TextButton(onClick = { asText = true }, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Edit as text") }
                 } else {
-                    PageField(body, { body = it }, "Write here…", bodyStyle, singleLine = false, modifier = Modifier.heightIn(min = 200.dp))
+                    PageField(body, { body = it }, "Write here…", bodyStyle, singleLine = false, modifier = Modifier.heightIn(min = 200.dp), readOnly = busy)
                     if (isList) TextButton(onClick = { asText = false }, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Show as a checklist") }
+                    else if (allItems.size >= 2 && !busy) TextButton(
+                        onClick = { body = Checklist.makeTickable(body); asText = false }, contentPadding = PaddingValues(horizontal = 0.dp),
+                    ) { Text("Make this a checklist") }
                     else Text(
                         "Start lines with \"- \" to make a list you can tick off.",
                         style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant.copy(alpha = 0.8f),
@@ -261,10 +271,11 @@ private fun PageField(
     modifier: Modifier = Modifier,
     imeAction: ImeAction = ImeAction.Default,
     onDone: () -> Unit = {},
+    readOnly: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     BasicTextField(
-        value = value, onValueChange = onValueChange, textStyle = style, singleLine = singleLine,
+        value = value, onValueChange = onValueChange, textStyle = style, singleLine = singleLine, readOnly = readOnly,
         cursorBrush = SolidColor(cs.primary),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = imeAction),
         keyboardActions = KeyboardActions(onDone = { onDone() }),

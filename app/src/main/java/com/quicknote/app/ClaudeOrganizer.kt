@@ -159,7 +159,7 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             "action" to mapOf("type" to "string", "enum" to listOf("merge", "new"),
                 "description" to "merge = the addition is more detail, a correction, an update or a next step of the same thing, so it belongs inside the existing note. new = it is a separate task or idea that deserves its own note (it will be linked to the existing one)."),
             "title" to str("For merge: the note's title, changed only if the addition changes what the note is about. For new: empty string."),
-            "body" to str("For merge: the full updated note with the addition folded in where it belongs. Keep every concrete detail from both, fix transcription errors, use short paragraphs or '- ' bullet lines. Do not invent facts. For new: empty string."),
+            "body" to str("For merge: the full updated note with the addition folded in where it belongs. Keep every concrete detail from both, fix transcription errors, use short paragraphs or '- ' bullet lines, and keep every '- [x]' mark exactly as it is. Do not invent facts. For new: empty string."),
             "due_date" to str("For merge: YYYY-MM-DD only if the addition sets or changes the date, else empty string. For new: empty string."),
             "due_time" to str("For merge: 24h HH:mm only if the addition sets or changes the time, else empty string. For new: empty string."),
         )
@@ -298,7 +298,7 @@ internal fun friendlyError(status: Int, apiMessage: String?, model: String): Str
     return when {
         "credit balance" in m || "billing" in m -> "Your Anthropic account is out of credits. Add credits at console.anthropic.com, then tap Retry."
         status == 404 || ("model" in m && ("not found" in m || "invalid" in m || "does not exist" in m)) ->
-            "The model \"$model\" isn't available. Set Model in Settings to ${Prefs.DEFAULT_MODEL}."
+            "The model \"$model\" isn't available. Pick another under Claude connection in Settings."
         status == 403 -> "This API key isn't allowed to use Claude. Check it in Settings."
         status == 413 -> "This note is too long for Claude to organize."
         status == 529 || status >= 500 -> "Claude is having trouble right now. Tap Retry in a bit."

@@ -111,7 +111,7 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
             vm.consumeMessage()
             when {
                 m == "UNDO_DELETE" -> {
-                    val r = snackbar.showSnackbar("Note deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
+                    val r = snackbar.showSnackbar("Note deleted", actionLabel = "Undo", duration = SnackbarDuration.Long)
                     if (r == SnackbarResult.ActionPerformed) vm.undoDelete() else vm.finalizeDelete()
                 }
                 m.startsWith(NotesViewModel.PINNED_MESSAGE) -> {
@@ -122,7 +122,7 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
                 }
                 m == NotesViewModel.RECEIPT -> vm.lastReceipt?.let { r ->
                     // What automatic filing just did, with a way to take it back or change it.
-                    val res = snackbar.showSnackbar(ReceiptVisuals(r.text) { activity.openNoteRequest.value = r.noteId })
+                    val res = snackbar.showSnackbar(ReceiptVisuals(r.text) { activity.pageRequest.value = r.noteId })
                     if (res == SnackbarResult.ActionPerformed) vm.undoReceipt(r)
                 }
                 m == NotesViewModel.ASK_NOTIFICATIONS -> {
@@ -382,7 +382,7 @@ private fun HomeScreen(
                             modifier = Modifier.padding(end = 8.dp),
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { vm.prefs.setupHintDismissed = true; setupHint = false }) { Text("Not now") }
+                            TextButton(onClick = { vm.prefs.setupHintDismissed = true; setupHint = false }) { Text("No thanks") }
                             TextButton(onClick = onSettings) { Text("Connect Claude") }
                         }
                     }

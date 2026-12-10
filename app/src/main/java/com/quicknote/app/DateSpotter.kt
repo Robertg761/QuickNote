@@ -51,10 +51,14 @@ object DateSpotter {
     private val relative = Regex("""\b(day after tomorrow|tomorrow|tonight|today|this evening|this afternoon|this morning|next week|next month)\b""", RegexOption.IGNORE_CASE)
     private val weekday = Regex("""\b(?:(next|this|on)\s+)?($dayWords)\b""", RegexOption.IGNORE_CASE)
     private val inSome = Regex("""\bin\s+(\d{1,2}|a|an|one|two|three|four|five|six|seven)\s+(day|days|week|weeks)\b""", RegexOption.IGNORE_CASE)
-    private val monthDay = Regex("""\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b""")
-    private val dayMonth = Regex("""\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([A-Za-z]{3,9})\b""")
-    private val clock = Regex("""\b(?:(at|by|@)\s*)?(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\w:])""", RegexOption.IGNORE_CASE)
-    private val namedTime = Regex("""\b(?:at\s+)?(noon|midday|midnight)\b""", RegexOption.IGNORE_CASE)
+    private val monthDay = Regex("""\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?!\s*(?:times|%|x\b|[:./]\d))""")
+    private val dayMonth = Regex("""(?<![\w.,:/$€£])(\d{1,2})(st|nd|rd|th)?\s+(of\s+)?([A-Za-z]{3,9})\b""")
+    // Not after a currency sign, a digit, or inside a decimal, fraction or reference ("$3.50", "1.25", "3/4", "John 3:16").
+    private val clock = Regex("""(?<![\w.,:/$€£])(?:(at|by|before|around)\s+)?(\d{1,2})(?:([:.])(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\w:%/]|\.\d)""", RegexOption.IGNORE_CASE)
+    private val namedTime = Regex("""\b(?:at|by|before|around)\s+(noon|midday|midnight)\b""", RegexOption.IGNORE_CASE)
+    /** What may follow a bare "at 5": the end, punctuation, or a word about when. Not "at 3 locations". */
+    private val afterBareHour = Regex("""^\s*(?:$|[.,;!?)]|(?:on|this|next|today|tomorrow|tonight|sharp|for|to|with|and|$dayWords)\b)""", RegexOption.IGNORE_CASE)
+    private val ambiguousDays = setOf("sun", "sat", "mon", "wed")
 
     private fun count(word: String): Long = when (word.lowercase()) {
         "a", "an", "one" -> 1; "two" -> 2; "three" -> 3; "four" -> 4; "five" -> 5; "six" -> 6; "seven" -> 7
@@ -65,17 +69,33 @@ object DateSpotter {
         if (text.isBlank() || text.length > 2000) return null
         var date: LocalDate? = null
         var time: LocalTime? = null
+        /** The time only came from a word like "tonight"; a real clock time replaces it. */
+        var looseTime = false
+        /** "pm" or "am" implied by a word like "tonight" or "this morning". */
+        var half = ""
         val ranges = mutableListOf<IntRange>()
+
+        val wd = weekday.findAll(text).firstOrNull { m ->
+            val word = m.groupValues[2].lowercase()
+            // A bare three-letter word ("sun", "sat", "wed") is too often not a day; it needs "on", "this" or "next".
+            !(m.groupValues[1].isEmpty() && word in ambiguousDays)
+        }
 
         relative.find(text)?.let { m ->
             when (m.value.lowercase()) {
                 "day after tomorrow" -> date = today.plusDays(2)
                 "tomorrow" -> date = today.plusDays(1)
                 "today" -> date = today
-                "tonight", "this evening" -> { date = today; time = LocalTime.of(20, 0) }
-                "this afternoon" -> { date = today; time = LocalTime.of(15, 0) }
-                "this morning" -> { date = today; time = LocalTime.of(9, 0) }
-                "next week" -> date = today.plusWeeks(1)
+                "tonight", "this evening" -> { date = today; time = LocalTime.of(20, 0); looseTime = true; half = "pm" }
+                "this afternoon" -> { date = today; time = LocalTime.of(15, 0); looseTime = true; half = "pm" }
+                "this morning" -> { date = today; time = LocalTime.of(9, 0); looseTime = true; half = "am" }
+                "next week" -> {
+                    // "friday next week" means that Friday, not seven days from now.
+                    val d = wd?.let { days[it.groupValues[2].lowercase()] }
+                    date = if (d != null) today.plusWeeks(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).with(TemporalAdjusters.nextOrSame(d))
+                    else today.plusWeeks(1)
+                    if (d != null) ranges += wd!!.range
+                }
                 "next month" -> date = today.plusMonths(1)
             }
             ranges += m.range
@@ -85,58 +105,71 @@ object DateSpotter {
             date = if (m.groupValues[2].lowercase().startsWith("week")) today.plusWeeks(n) else today.plusDays(n)
             ranges += m.range
         }
-        if (date == null) weekday.find(text)?.let { m ->
-            val d = days[m.groupValues[2].lowercase()] ?: return@let
-            // A bare three-letter word ("sun", "sat", "wed") is too often not a day; ask for a hint.
-            val lead = m.groupValues[1].lowercase()
-            val word = m.groupValues[2]
-            if (word.length <= 3 && lead.isEmpty() && word.lowercase() in setOf("sun", "sat", "mon", "wed")) return@let
-            var next = today.with(TemporalAdjusters.next(d))
+        if (date == null && wd != null) {
+            val d = days.getValue(wd.groupValues[2].lowercase())
+            val lead = wd.groupValues[1].lowercase()
+            var next = today.with(if (lead == "this") TemporalAdjusters.nextOrSame(d) else TemporalAdjusters.next(d))
             // "next friday" said on a Monday means the Friday after this one.
             if (lead == "next" && d.value > today.dayOfWeek.value) next = next.plusWeeks(1)
             date = next
-            ranges += m.range
+            ranges += wd.range
         }
         if (date == null) {
             val found = monthDay.findAll(text).firstNotNullOfOrNull { m ->
                 val mo = monthOf(m.groupValues[1]) ?: return@firstNotNullOfOrNull null
-                // "may 3" is a date; "may" alone is caught by needing the number.
-                val day = m.groupValues[2].toInt()
-                resolve(today, mo, day)?.let { it to m.range }
+                resolve(today, mo, m.groupValues[2].toInt())?.let { it to m.range }
             } ?: dayMonth.findAll(text).firstNotNullOfOrNull { m ->
-                val mo = monthOf(m.groupValues[2]) ?: return@firstNotNullOfOrNull null
+                val word = m.groupValues[4]
+                val mo = monthOf(word) ?: return@firstNotNullOfOrNull null
+                // "3 may be enough" is not the third of May: "may" after a number needs "3rd" or "of".
+                if (word.lowercase() == "may" && m.groupValues[2].isEmpty() && m.groupValues[3].isEmpty()) return@firstNotNullOfOrNull null
                 resolve(today, mo, m.groupValues[1].toInt())?.let { it to m.range }
             }
             found?.let { date = it.first; ranges += it.second }
         }
 
-        if (time == null) namedTime.find(text)?.let { m ->
-            time = if (m.groupValues[1].lowercase() == "midnight") LocalTime.of(23, 59) else LocalTime.NOON
+        var clockTime: LocalTime? = null
+        namedTime.find(text)?.let { m ->
+            clockTime = if (m.groupValues[1].lowercase() == "midnight") LocalTime.of(23, 59) else LocalTime.NOON
             ranges += m.range
         }
-        if (time == null) {
+        if (clockTime == null) {
             for (m in clock.findAll(text)) {
                 if (ranges.any { it.first <= m.range.last && m.range.first <= it.last }) continue
                 val lead = m.groupValues[1]
-                val minutes = m.groupValues[3]
-                val half = m.groupValues[4].lowercase().replace(".", "")
+                val sep = m.groupValues[3]
+                val minutes = m.groupValues[4]
+                val said = m.groupValues[5].lowercase().replace(".", "")
                 // A bare number ("buy 2 apples") is not a time: it needs "at", minutes or am/pm.
-                if (lead.isEmpty() && minutes.isEmpty() && half.isEmpty()) continue
+                if (lead.isEmpty() && minutes.isEmpty() && said.isEmpty()) continue
+                // "12.50" is a price unless it says am/pm or follows "at".
+                if (sep == "." && said.isEmpty() && lead.isEmpty()) continue
+                // "3:16" with no day, no "at" and no am/pm is as likely a score or a verse as a time.
+                if (lead.isEmpty() && said.isEmpty() && date == null) continue
+                if (lead.isNotEmpty() && minutes.isEmpty() && said.isEmpty() && !afterBareHour.containsMatchIn(text.substring(m.range.last + 1))) continue
                 var h = m.groupValues[2].toInt()
                 val min = minutes.toIntOrNull() ?: 0
                 if (h > 23 || min > 59) continue
-                if (half.isNotEmpty() && (h == 0 || h > 12)) continue
+                if (said.isNotEmpty() && (h == 0 || h > 12)) continue
+                val ampm = said.ifEmpty { if (h in 1..12) half else "" }
                 when {
-                    half == "pm" && h < 12 -> h += 12
-                    half == "am" && h == 12 -> h = 0
-                    // "at 5" with nothing else almost always means the afternoon.
-                    half.isEmpty() && minutes.isEmpty() && h in 1..7 -> h += 12
+                    ampm == "pm" && h < 12 -> h += 12
+                    ampm == "am" && h == 12 -> h = 0
+                    ampm.isNotEmpty() -> Unit
+                    h !in 1..11 -> Unit // already unambiguous (13:00, 0:30, 12:15)
+                    // No day was given: the next time the clock shows that hour, morning or evening.
+                    date == null || date == today -> { if (!LocalTime.of(h, min).isAfter(now) && LocalTime.of(h + 12, min).isAfter(now)) h += 12 else if (!LocalTime.of(h, min).isAfter(now) && h <= 7) h += 12 }
+                    // "tomorrow at 5" almost always means the afternoon; "tomorrow at 9" the morning.
+                    h in 1..7 -> h += 12
                 }
-                time = LocalTime.of(h, min)
+                clockTime = LocalTime.of(h, min)
                 ranges += m.range
                 break
             }
         }
+        if (clockTime != null) { time = clockTime; looseTime = false }
+        // "this morning I had an idea", typed in the afternoon, is a story and not a deadline.
+        if (looseTime && time?.isAfter(now) != true) return null
 
         val t = time
         var d = date

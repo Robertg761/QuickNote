@@ -228,7 +228,7 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                     subtitle = if (finished > 0) "$finished finished note${if (finished == 1) "" else "s"} will move to Trash" else "No finished notes right now",
                     onClick = if (finished > 0) ({ vm.clearDone() }) else null,
                 ) {}
-                if (waiting > 0) {
+                if (waiting > 0 && key.isNotBlank()) {
                     GroupDivider()
                     SettingsRow(
                         icon = rememberVectorPainter(Icons.Default.Refresh),

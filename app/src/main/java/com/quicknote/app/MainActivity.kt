@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
     /** The note a tapped reminder was about; the home screen scrolls to it and opens it. */
     val openNoteRequest = mutableStateOf<String?>(null)
     /** The note whose full page is open, or null. */
-    val pageRequest = mutableStateOf<String?>(null)
+    val pageRequest get() = vm.pageRequest
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
         val text = listOfNotNull(subject, body).joinToString("\n").trim()
         when {
             openNote != null -> {
+                pageRequest.value = null // the list underneath is what scrolls to the note
                 openNoteRequest.value = openNote
                 intent?.removeExtra(Reminders.EXTRA_OPEN_NOTE) // don't reopen it after a rotation
             }
@@ -61,7 +62,7 @@ class MainActivity : ComponentActivity() {
                 incomingText.value = text.ifBlank { null }
             // "Hey Google, take a note …": the words arrive ready-made, so save them straight away.
             action == ACTION_CREATE_NOTE -> if (text.isNotEmpty()) {
-                vm.addNote(text)
+                vm.addNote(text, DateSpotter.spot(text))
                 intent?.removeExtra(Intent.EXTRA_TEXT); intent?.removeExtra(Intent.EXTRA_SUBJECT)
             }
             action == ACTION_VOICE -> startVoiceRequest.value++

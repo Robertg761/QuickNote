@@ -7,7 +7,7 @@ package com.quicknote.app
 object Checklist {
     data class Item(val line: Int, val text: String, val checked: Boolean)
 
-    private val item = Regex("""^(\s*)[-*•]\s+(?:\[([ xX]?)\]\s*)?(.*\S.*)$""")
+    private val item = Regex("""^(\s*)[-*•]\s+(?:\[([ xX]?)\]\s+)?(?!\[[ xX]?\]\s*$)(.*\S.*)$""")
 
     fun items(body: String): List<Item> = body.lines().mapIndexedNotNull { i, l ->
         item.find(l)?.let { m -> Item(i, m.groupValues[3].trim(), m.groupValues[2].equals("x", ignoreCase = true)) }
@@ -15,6 +15,20 @@ object Checklist {
 
     /** A note is shown as a checklist once it has at least two list lines. */
     fun isList(body: String): Boolean = items(body).size >= 2
+
+    private val mark = Regex("""^\s*[-*•]\s+\[[ xX]?\]""", RegexOption.MULTILINE)
+
+    /**
+     * Whether a note's list lines get tick boxes. Things to do (and shopping) always do; an idea
+     * or a journal entry keeps plain bullets unless a box was put there on purpose.
+     */
+    fun tickable(n: Note): Boolean = isList(n.displayBody) && (n.isAction || mark.containsMatchIn(n.displayBody))
+
+    /** Turns every plain list line into an unticked box, so the note becomes a checklist on purpose. */
+    fun makeTickable(body: String): String = body.lines().joinToString("\n") { l ->
+        val m = item.find(l)
+        if (m != null && m.groupValues[2].isEmpty() && !l.contains("[")) m.groupValues[1] + "- [ ] " + m.groupValues[3].trim() else l
+    }
 
     /** The lines that are not list items, for showing above the list. */
     fun prose(body: String): String = body.lines().filter { !item.matches(it) }.joinToString("\n").trim()
@@ -24,7 +38,7 @@ object Checklist {
         val lines = body.lines().toMutableList()
         val m = lines.getOrNull(line)?.let { item.find(it) } ?: return body
         val checked = m.groupValues[2].equals("x", ignoreCase = true)
-        lines[line] = m.groupValues[1] + (if (checked) "- " else "- [x] ") + m.groupValues[3].trim()
+        lines[line] = m.groupValues[1] + (if (checked) "- [ ] " else "- [x] ") + m.groupValues[3].trim()
         return lines.joinToString("\n")
     }
 

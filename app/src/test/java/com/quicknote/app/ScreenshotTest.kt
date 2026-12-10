@@ -222,15 +222,13 @@ class ScreenshotTest {
 
     /** A note's own page, here a list that can be ticked and added to. */
     @Test fun note_page() {
-        launch()
-        compose.onNodeWithText("All").performClick()
-        compose.mainClock.advanceTimeBy(800)
+        seed()
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
         compose.waitForIdle()
-        compose.onNodeWithText("Groceries").performClick()
-        compose.mainClock.advanceTimeBy(800)
+        compose.mainClock.advanceTimeBy(1500)
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
-        compose.onNodeWithText("Open").performClick()
+        scenario.onActivity { it.pageRequest.value = "4" }
         shotWithoutIdle("17_note_page")
     }
 }

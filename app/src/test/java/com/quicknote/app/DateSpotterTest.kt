@@ -26,8 +26,29 @@ class DateSpotterTest {
         assertEquals("2026-12-09" to "17:00", spot("send report by 5pm")!!.let { it.dueDate to it.dueTime })
     }
 
-    @Test fun aTimeAlreadyPastMeansTomorrow() {
-        assertEquals("2026-12-10" to "09:00", spot("call at 9")!!.let { it.dueDate to it.dueTime })
+    @Test fun aBareHourMeansTheNextTimeTheClockShowsIt() {
+        assertEquals("2026-12-09" to "21:00", spot("call at 9")!!.let { it.dueDate to it.dueTime })
+        val afternoon = LocalTime.of(15, 0)
+        assertEquals("2026-12-09" to "20:00", DateSpotter.spot("dinner at 8", wed, afternoon)!!.let { it.dueDate to it.dueTime })
+        assertEquals("2026-12-09" to "21:00", DateSpotter.spot("today at 9", wed, afternoon)!!.let { it.dueDate to it.dueTime })
+        assertEquals("2026-12-10" to "14:00", DateSpotter.spot("call at 2", wed, afternoon)!!.let { it.dueDate to it.dueTime })
+        assertEquals("2026-12-10" to "09:00", spot("tomorrow at 9")!!.let { it.dueDate to it.dueTime })
+    }
+
+    @Test fun aClockTimeBeatsTheWordTonight() {
+        assertEquals("2026-12-09" to "21:30", spot("tonight at 9:30")!!.let { it.dueDate to it.dueTime })
+        assertEquals("2026-12-18", spot("friday next week")!!.dueDate)
+        assertEquals("2026-12-11", spot("sat down to plan friday")!!.dueDate)
+    }
+
+    @Test fun everydayNumbersAreNotTimesOrDates() {
+        listOf(
+            "meet at 3 locations", "by 2 people", "at 3/4 speed", "discount at 20%", "owe Sam 12.50", "$3.50 coffee",
+            "run 1.25 miles", "version 2.10", "John 3:16", "option 3 may be better", "these 10 may help",
+            "call Jan 5 times", "midnight snack ideas",
+        ).forEach { assertNull(it, spot(it)) }
+        // A story about earlier today is not a deadline.
+        assertNull(DateSpotter.spot("this morning I had an idea", wed, LocalTime.of(15, 0)))
     }
 
     @Test fun ordinaryNumbersAndWordsAreLeftAlone() {

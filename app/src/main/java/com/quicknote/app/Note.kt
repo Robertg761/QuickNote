@@ -44,9 +44,17 @@ data class Note(
     val pinned: Boolean = false,
     /** Also shown as a quiet, lasting notification while it is pinned. */
     val inShade: Boolean = false,
+    /** The words were changed by hand. They are then shown exactly as left, and never re-tidied from the original. */
+    val edited: Boolean = false,
+    /** "Don't set a date" was tapped at capture, so no date is read into this note later either. */
+    val noDate: Boolean = false,
+    /** The reminder was set by the app from the note's date (so it may follow a corrected date). */
+    val reminderAuto: Boolean = false,
 ) {
-    val displayTitle: String get() = title.ifBlank { rawText.lineSequence().first().take(80) }
-    val displayBody: String get() = body.ifBlank { rawText }
+    val displayTitle: String get() = title.ifBlank {
+        (if (edited) body else rawText).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80) ?: "Untitled note"
+    }
+    val displayBody: String get() = if (edited) body else body.ifBlank { rawText }
 
     val dueLocalDate: LocalDate? get() = dueDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
     val dueLocalTime: LocalTime? get() = dueTime?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
@@ -67,6 +75,7 @@ data class Note(
         put("reviewedAt", reviewedAt ?: JSONObject.NULL)
         put("links", JSONArray(links))
         put("pinned", pinned); put("inShade", inShade)
+        put("edited", edited); put("noDate", noDate); put("reminderAuto", reminderAuto)
     }
 
     val inTrash: Boolean get() = deletedAt != null
@@ -125,6 +134,9 @@ data class Note(
                 links = (0 until linkArr.length()).map { linkArr.getString(it) },
                 pinned = o.optBoolean("pinned"),
                 inShade = o.optBoolean("inShade"),
+                edited = o.optBoolean("edited"),
+                noDate = o.optBoolean("noDate"),
+                reminderAuto = o.optBoolean("reminderAuto"),
             )
         }
     }

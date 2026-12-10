@@ -573,7 +573,7 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                     )
                     val body = n.displayBody.trim()
                     // Lines written as "- item" become a list that can be ticked right on the card.
-                    val listItems = remember(n.displayBody) { Checklist.items(n.displayBody) }
+                    val listItems = remember(n.displayBody, n.category, n.dueDate, n.reminderAt) { if (Checklist.tickable(n)) Checklist.items(n.displayBody) else emptyList() }
                     if (organizing && n.title.isBlank()) {
                         Spacer(Modifier.height(10.dp))
                         ShimmerBar(0.85f)
@@ -586,7 +586,11 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                             Text(prose, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         Spacer(Modifier.height(4.dp))
-                        ChecklistRows(listItems, max = if (expanded) Int.MAX_VALUE else 4, onToggle = { view.buzz(Buzz.UNDONE); vm.toggleItem(n.id, it) })
+                        ChecklistRows(listItems, max = if (expanded) Int.MAX_VALUE else 4, onToggle = { line ->
+                                view.buzz(if (listItems.firstOrNull { it.line == line }?.checked == true) Buzz.UNDONE else Buzz.DONE)
+                                vm.toggleItem(n.id, line)
+                            },
+                        )
                     } else if (body.isNotEmpty() && body != n.displayTitle.trim()) {
                         Spacer(Modifier.height(3.dp))
                         Text(
@@ -1014,7 +1018,7 @@ fun PillAction(icon: Painter, label: String, onClick: () -> Unit, tint: Color = 
     Row(
         Modifier
             .pressScale(interaction, 0.94f)
-            .height(36.dp)
+            .height(40.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(interactionSource = interaction, indication = ripple(), role = Role.Button, onClick = onClick)
