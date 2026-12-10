@@ -45,6 +45,7 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
     var model by remember { mutableStateOf(p.model) }
     var autoCal by remember { mutableStateOf(p.autoCalendar) }
     var autoFolder by remember { mutableStateOf(p.autoFolder) }
+    var autoRemoveFolders by remember { mutableStateOf(p.autoRemoveEmptyFolders) }
     var calCtx by remember { mutableStateOf(p.calendarContext) }
     var autoVoice by remember { mutableStateOf(p.autoStartVoice) }
     var autoSave by remember { mutableStateOf(p.autoSaveVoice) }
@@ -362,6 +363,16 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                     icon = painterResource(R.drawable.ic_folder),
                     subtitle = "Claude puts each new note in a folder, creating new folders when needed",
                 ) { autoFolder = it }
+                GroupDivider()
+                SwitchRow(
+                    "Remove empty folders", autoRemoveFolders,
+                    icon = painterResource(R.drawable.ic_folder),
+                    subtitle = "A folder goes away by itself once its last note leaves it. Folders with a keyword rule are kept",
+                ) {
+                    autoRemoveFolders = it
+                    p.autoRemoveEmptyFolders = it
+                    if (it) vm.removeEmptyFoldersNow()
+                }
             }
 
             // --- App updates ---

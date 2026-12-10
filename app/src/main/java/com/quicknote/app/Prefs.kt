@@ -73,6 +73,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("auto_folder", true)
         set(v) = sp.edit().putBoolean("auto_folder", v).apply()
 
+    /** Remove a folder by itself once its last note has left it. Off unless switched on. */
+    var autoRemoveEmptyFolders: Boolean
+        get() = sp.getBoolean("auto_remove_empty_folders", false)
+        set(v) = sp.edit().putBoolean("auto_remove_empty_folders", v).apply()
+
     /** Set a reminder automatically when a note has a date or time. */
     var autoReminder: Boolean
         get() = sp.getBoolean("auto_reminder", true)
