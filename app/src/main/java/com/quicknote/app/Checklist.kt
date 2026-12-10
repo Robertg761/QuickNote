@@ -52,6 +52,12 @@ object Checklist {
         return lines.joinToString("\n")
     }
 
+    /** Clears every tick, for a list that starts over (a repeating note's next round). */
+    fun untickAll(body: String): String = body.lines().joinToString("\n") { l ->
+        val m = item.find(l)
+        if (m != null && m.groupValues[2].equals("x", ignoreCase = true)) m.groupValues[1] + "- [ ] " + m.groupValues[3].trim() else l
+    }
+
     /** "2 of 5", or null when the text has no list. */
     fun progress(body: String): String? {
         val all = items(body)

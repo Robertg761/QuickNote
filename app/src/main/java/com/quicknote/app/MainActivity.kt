@@ -52,6 +52,12 @@ class MainActivity : ComponentActivity() {
         val subject = intent?.getStringExtra(Intent.EXTRA_SUBJECT)
         val body = intent?.getStringExtra(Intent.EXTRA_TEXT)
         val text = listOfNotNull(subject, body).joinToString("\n").trim()
+        if (intent?.getBooleanExtra(Reminders.EXTRA_WRAP_UP, false) == true) {
+            intent.removeExtra(Reminders.EXTRA_WRAP_UP)
+            pageRequest.value = null
+            vm.wrapUpRequest.value = true
+            return
+        }
         when {
             openNote != null -> {
                 pageRequest.value = null // the list underneath is what scrolls to the note

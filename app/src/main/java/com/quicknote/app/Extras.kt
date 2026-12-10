@@ -81,7 +81,7 @@ import kotlin.math.sqrt
 // never becomes something to dread.
 // ---------------------------------------------------------------------------------------------
 
-private fun ageLabel(createdAt: Long): String {
+fun ageLabel(createdAt: Long): String {
     val days = ((System.currentTimeMillis() - createdAt) / (24L * 60 * 60 * 1000)).toInt()
     return when {
         days < 14 -> "$days days ago"

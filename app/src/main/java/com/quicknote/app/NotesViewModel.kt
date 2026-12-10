@@ -86,6 +86,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         processPending()
         Reminders.rescheduleAll(ctx, _notes.value)
         Reminders.scheduleMorning(ctx, prefs)
+        Reminders.scheduleEvening(ctx, prefs)
         Reminders.syncPinned(ctx, _notes.value)
         // The reminder notification's Done / Snooze buttons edit notes on disk; pick those up.
         NotesBus.listener = { viewModelScope.launch { reload() } }
@@ -480,21 +481,79 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         val hadNow = pickNow(active).isNotEmpty()
         // Finishing a note also unpins it; a pin is for things still waiting.
+        var rolled: Note? = null
         mutate { list ->
-            list.map {
-                if (it.id != id) it
-                else if (it.done) it.copy(done = false, doneAt = null)
-                else it.copy(done = true, doneAt = now, pinned = false, inShade = false)
+            list.flatMap {
+                if (it.id != id) listOf(it)
+                else if (it.done) listOf(it.copy(done = false, doneAt = null))
+                else {
+                    // A repeating note moves on to its next day; this round is kept as a finished copy.
+                    val roll = Repeats.roll(it, now)
+                    if (roll != null) { rolled = roll.first; listOf(roll.first, roll.second) }
+                    else listOf(it.copy(done = true, doneAt = now, pinned = false, inShade = false))
+                }
             }
         }
         val n = get(id) ?: return@launch
         Reminders.schedule(ctx, n) // cancels when done, re-arms when reopened
+        val back = rolled?.dueLocalDate
         // A small pat on the back when the last thing on the Now list is finished.
-        if (n.done && hadNow && pickNow(active).isEmpty()) {
+        if ((n.done || back != null) && hadNow && pickNow(active).isEmpty()) {
             _allClear.value += 1
             _message.value = "That's everything for now. Nice work."
+        } else if (back != null) {
+            _message.value = "Done. It comes back " + DateSpotter.Spotted(back, null, emptyList()).label().replaceFirstChar { it.lowercase() } + "."
         }
     }
+
+    /** Makes a note come back after it is ticked off ([repeat] null stops that). A repeating note needs a day to start from. */
+    fun setRepeat(id: String, repeat: Repeat?) = viewModelScope.launch {
+        mutate { list ->
+            list.map {
+                if (it.id != id) it
+                else it.copy(repeat = repeat?.name, dueDate = it.dueDate ?: if (repeat != null && it.reminderAt == null) LocalDate.now().toString() else null)
+            }
+        }
+    }
+
+    // ---- Focus: one thing, an optional timer --------------------------------------------------
+
+    /** The evening wrap-up sheet is asked for (from its notification or the menu). */
+    val wrapUpRequest = androidx.compose.runtime.mutableStateOf(false)
+
+    /** The note being focused on, or null. */
+    val focusRequest = androidx.compose.runtime.mutableStateOf<String?>(null)
+    /** When the running focus timer ends (epoch millis), or null when none is running. */
+    val focusEndsAt = androidx.compose.runtime.mutableStateOf<Long?>(null)
+    /** Notes already offered by "Pick for me" this time round, so "Another one" moves on. */
+    private val offered = mutableSetOf<String>()
+
+    /** Chooses one thing to do and opens it in Focus. False when there is nothing to pick. */
+    fun pickForMe(another: Boolean = false): Boolean {
+        if (!another) offered.clear()
+        var pick = pickOne(active, offered)
+        if (pick == null && offered.isNotEmpty()) { offered.clear(); pick = pickOne(active, offered) } // went all the way round
+        if (pick == null) { _message.value = "Nothing waiting to be done. Enjoy it."; return false }
+        offered.add(pick.id)
+        stopFocusTimer()
+        focusRequest.value = pick.id
+        return true
+    }
+
+    fun focusOn(id: String) { offered.clear(); stopFocusTimer(); focusRequest.value = id }
+
+    fun startFocusTimer(minutes: Int, title: String) {
+        val at = System.currentTimeMillis() + minutes * 60_000L
+        focusEndsAt.value = at
+        Reminders.scheduleFocusEnd(ctx, at, title)
+    }
+
+    fun stopFocusTimer() {
+        if (focusEndsAt.value != null) Reminders.cancelFocusEnd(ctx)
+        focusEndsAt.value = null
+    }
+
+    fun closeFocus() { stopFocusTimer(); focusRequest.value = null }
 
     /** Gives a note a fresh date ([days] from today, same time of day) and a matching reminder. */
     fun reschedule(id: String, days: Long) = viewModelScope.launch {
@@ -747,6 +806,35 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val high = rest.filter { it.isAction && it.dueLocalDate == null && it.priority == Priority.HIGH && !it.isLate(nowMs) }
             return pinned + fresh + (dueToday + late + high).take(NOW_MAX)
         }
+
+        /**
+         * "Pick for me": the single thing most worth doing now. Pinned things first, then what has
+         * slipped, what is due today, what is marked important, and finally the oldest open to-do.
+         */
+        fun pickOne(list: List<Note>, skip: Set<String> = emptySet(), nowMs: Long = System.currentTimeMillis(), today: LocalDate = LocalDate.now()): Note? {
+            val open = list.filter { !it.done && !it.inTrash && it.isAction && it.id !in skip }
+            val future = open.filter { it.dueLocalDate?.isAfter(today) == true }
+            val nowish = open - future.toSet()
+            return nowish.firstOrNull { it.pinned }
+                ?: nowish.filter { it.isLate(nowMs) }.maxByOrNull { it.dueAtMillis ?: it.reminderAt ?: 0L }
+                ?: nowish.filter { it.dueLocalDate == today }.sortedWith(byDueTime.thenBy { it.priority.ordinal }).firstOrNull()
+                ?: nowish.filter { it.priority == Priority.HIGH }.minByOrNull { it.createdAt }
+                ?: nowish.minWithOrNull(compareBy<Note> { it.priority.ordinal }.thenBy { it.createdAt })
+                ?: future.minWithOrNull(compareBy<Note> { it.dueLocalDate }.then(byDueTime))
+        }
+
+        /**
+         * One older idea to look at again today: something to remember (not a to-do) that has sat
+         * for a month. The same one all day, a different one tomorrow.
+         */
+        fun resurface(list: List<Note>, today: LocalDate = LocalDate.now(), nowMs: Long = System.currentTimeMillis()): Note? {
+            val cutoff = nowMs - RESURFACE_AFTER_DAYS * DAY_MS
+            val old = list.filter { !it.done && !it.inTrash && !it.isAction && !it.pinned && maxOf(it.createdAt, it.reviewedAt ?: 0L) < cutoff }
+                .sortedBy { it.createdAt }
+            if (old.isEmpty()) return null
+            return old[(today.toEpochDay() % old.size).toInt()]
+        }
+        const val RESURFACE_AFTER_DAYS = 30L
 
         /** Open notes with no date that have sat untouched for two weeks: the weekly sweep's pile. */
         fun sweepCandidates(list: List<Note>, nowMs: Long = System.currentTimeMillis()): List<Note> {

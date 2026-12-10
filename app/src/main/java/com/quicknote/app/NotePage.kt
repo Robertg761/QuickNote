@@ -139,7 +139,7 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
     var moving by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var showWeb by remember { mutableStateOf(false) }
-    if (reminding) ReminderDialog(n, onDismiss = { reminding = false }, onSet = { vm.setReminder(n.id, it); reminding = false })
+    if (reminding) ReminderDialog(n, onDismiss = { reminding = false }, onSet = { vm.setReminder(n.id, it); reminding = false }, onRepeat = { vm.setRepeat(n.id, it) })
     if (moving) MoveToFolderDialog(
         current = n.folder, folders = vm.allFolders(notes),
         onDismiss = { moving = false }, onPick = { vm.moveToFolder(n.id, it); moving = false },

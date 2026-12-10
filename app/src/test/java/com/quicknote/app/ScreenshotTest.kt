@@ -231,4 +231,21 @@ class ScreenshotTest {
         scenario.onActivity { it.pageRequest.value = "4" }
         shotWithoutIdle("17_note_page")
     }
+
+    /** Pick for me: one thing, full screen, with an optional timer. */
+    @Test fun focus() {
+        launch()
+        compose.onNodeWithText("Pick for me").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        shot("18_focus")
+    }
+
+    @Test fun wrap_up() {
+        launch()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Wrap up the day").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        shot("19_wrap_up")
+    }
 }

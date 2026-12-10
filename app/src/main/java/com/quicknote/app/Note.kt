@@ -50,6 +50,8 @@ data class Note(
     val noDate: Boolean = false,
     /** The reminder was set by the app from the note's date (so it may follow a corrected date). */
     val reminderAuto: Boolean = false,
+    /** A [Repeat] name when the note comes back after being ticked off, or null. */
+    val repeat: String? = null,
 ) {
     val displayTitle: String get() = title.ifBlank {
         (if (edited) body else rawText).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80) ?: "Untitled note"
@@ -76,6 +78,7 @@ data class Note(
         put("links", JSONArray(links))
         put("pinned", pinned); put("inShade", inShade)
         put("edited", edited); put("noDate", noDate); put("reminderAuto", reminderAuto)
+        put("repeat", repeat ?: JSONObject.NULL)
     }
 
     val inTrash: Boolean get() = deletedAt != null
@@ -137,6 +140,7 @@ data class Note(
                 edited = o.optBoolean("edited"),
                 noDate = o.optBoolean("noDate"),
                 reminderAuto = o.optBoolean("reminderAuto"),
+                repeat = optStr("repeat"),
             )
         }
     }

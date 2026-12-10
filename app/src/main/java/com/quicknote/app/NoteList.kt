@@ -226,7 +226,11 @@ fun NotesList(
     )
 
     if (notes.isEmpty()) {
-        EmptyState(emptyTitle, emptyBody, modifier.fillMaxSize().padding(padding))
+        if (footer == null) EmptyState(emptyTitle, emptyBody, modifier.fillMaxSize().padding(padding))
+        else Column(modifier.fillMaxSize().padding(padding)) {
+            EmptyState(emptyTitle, emptyBody, Modifier.weight(1f).fillMaxWidth())
+            footer()
+        }
         return
     }
 
@@ -690,7 +694,8 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
     val due = dueLabel(n)
     val muted = cs.onSurfaceVariant
     val tags = n.tags.take(2)
-    val hasAny = due != null || n.reminderAt != null || (showFolder && n.folder != null) || tags.isNotEmpty() || (n.pinned && !done)
+    val repeat = if (done) null else Repeats.of(n)
+    val hasAny = repeat != null || due != null || n.reminderAt != null || (showFolder && n.folder != null) || tags.isNotEmpty() || (n.pinned && !done)
     if (!hasAny) return
     Spacer(Modifier.height(8.dp))
     FlowRow(
@@ -711,6 +716,7 @@ private fun MetaLine(n: Note, done: Boolean, showFolder: Boolean) {
                 contentDescription = if (n.calendarEventId != null) "On your calendar" else null,
             )
         }
+        if (repeat != null) MetaItem(rememberVectorPainter(Icons.Rounded.Refresh), repeat.short, muted, contentDescription = "Repeats")
         n.reminderAt?.let { at ->
             val upcoming = at > nowMs
             val label = reminderLabel(at).replaceFirstChar { it.uppercase() }
@@ -857,7 +863,7 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
         )
     }
     if (reminding) {
-        ReminderDialog(n, onDismiss = { reminding = false }, onSet = { vm.setReminder(n.id, it); reminding = false })
+        ReminderDialog(n, onDismiss = { reminding = false }, onSet = { vm.setReminder(n.id, it); reminding = false }, onRepeat = { vm.setRepeat(n.id, it) })
     }
     Column(Modifier.fillMaxWidth().padding(start = 46.dp, top = 14.dp)) {
         if (n.body.isNotBlank() && n.body.trim() != n.rawText.trim()) {
@@ -953,6 +959,9 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
                     if (!n.isAction && !n.done) PillAction(
                         rememberVectorPainter(Icons.Outlined.CheckCircle), "Make it a to-do",
                         onClick = { vm.makeAction(n.id) },
+                    )
+                    if (n.isAction && !n.done) PillAction(
+                        painterResource(R.drawable.shell_clock), "Focus on this", onClick = { vm.focusOn(n.id) },
                     )
                     if (!n.done) PillAction(
                         painterResource(R.drawable.shell_pin), if (n.pinned) "Unpin" else "Pin",

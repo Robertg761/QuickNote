@@ -73,6 +73,26 @@ class Prefs(context: Context) {
         get() = sp.getInt("morning_minutes", 8 * 60)
         set(v) = sp.edit().putInt("morning_minutes", v.coerceIn(0, 24 * 60 - 1)).apply()
 
+    /** One notification each evening: what got done, and what to carry to tomorrow. */
+    var eveningWrap: Boolean
+        get() = sp.getBoolean("evening_wrap", true)
+        set(v) = sp.edit().putBoolean("evening_wrap", v).apply()
+
+    /** Minutes after midnight for the evening wrap-up (default 8:00 PM). */
+    var eveningMinutes: Int
+        get() = sp.getInt("evening_minutes", 20 * 60)
+        set(v) = sp.edit().putInt("evening_minutes", v.coerceIn(0, 24 * 60 - 1)).apply()
+
+    /** Show one older idea a day on the Now screen. */
+    var resurfaceIdeas: Boolean
+        get() = sp.getBoolean("resurface_ideas", true)
+        set(v) = sp.edit().putBoolean("resurface_ideas", v).apply()
+
+    /** The day (yyyy-MM-dd) the resurfaced idea was last answered, so there is only one a day. */
+    var resurfaceHandledDay: String
+        get() = sp.getString("resurface_day", "") ?: ""
+        set(v) = sp.edit().putString("resurface_day", v).apply()
+
     /** Folders the user created, in their chosen order (folders can also exist only on notes). */
     var folders: List<String>
         get() = runCatching {

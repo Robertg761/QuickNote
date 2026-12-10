@@ -176,6 +176,18 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
             }
         }
 
+        // Focus: one thing, full screen.
+        val focusId by vm.focusRequest
+        AnimatedVisibility(
+            visible = focusId != null && !showSettings,
+            enter = scaleIn(Motion.soft(), initialScale = 0.94f) + fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+        ) {
+            var last by remember { mutableStateOf(focusId) }
+            if (focusId != null) last = focusId
+            last?.let { id -> FocusScreen(id, vm, onOpenPage = { activity.pageRequest.value = it }) }
+        }
+
         val allClear by vm.allClear.collectAsStateWithLifecycle()
         AllClearMoment(allClear, Modifier.align(Alignment.Center))
 
@@ -321,6 +333,12 @@ private fun HomeScreen(
     val sweepCount = remember(notes) { NotesViewModel.sweepCandidates(notes).size }
     // How many open notes the Now view is leaving out, for its "more in All" line.
     val hiddenInNow = if (view == Filter.NOW) (openCount - shown.size).coerceAtLeast(0) else 0
+    // One older idea a day comes back for a second look, under the Now list.
+    var resurfaceDay by remember { mutableStateOf(vm.prefs.resurfaceHandledDay) }
+    val resurfaced = remember(notes, resurfaceDay) {
+        if (vm.prefs.resurfaceIdeas && resurfaceDay != today.toString()) NotesViewModel.resurface(notes) else null
+    }
+    fun resurfaceHandled() { vm.prefs.resurfaceHandledDay = today.toString(); resurfaceDay = today.toString() }
     val title = when (val f = folderFilter) {
         FolderFilter.All -> "All notes"
         FolderFilter.Unfiled -> "Unfiled"
@@ -352,6 +370,8 @@ private fun HomeScreen(
                 sweepCount = sweepCount,
                 onSweep = { showSweep = true },
                 onWeb = { showWeb = true },
+                onPick = { vm.pickForMe() },
+                onWrapUp = { vm.wrapUpRequest.value = true },
                 onSettings = onSettings,
             )
 
@@ -461,8 +481,19 @@ private fun HomeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = navBottom + 96.dp),
                 openNoteId = openNoteId,
-                footer = if (view == Filter.NOW && !searching && (hiddenInNow > 0 || sweepCount > 0)) ({
-                    NowFooter(hiddenInNow, sweepCount, onShowAll = { filter = Filter.ALL }, onSweep = { showSweep = true })
+                footer = if (view == Filter.NOW && !searching && (hiddenInNow > 0 || sweepCount > 0 || resurfaced != null)) ({
+                    Column {
+                        resurfaced?.let { r ->
+                            ResurfaceCard(
+                                r,
+                                onOpen = { vm.keepInSweep(r.id); resurfaceHandled(); activity.pageRequest.value = r.id },
+                                onKeep = { vm.keepInSweep(r.id); resurfaceHandled() },
+                                onLetGo = { vm.delete(r.id); resurfaceHandled() },
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                        NowFooter(hiddenInNow, sweepCount, onShowAll = { filter = Filter.ALL }, onSweep = { showSweep = true })
+                    }
                 }) else null,
             )
         }
@@ -525,6 +556,7 @@ private fun HomeScreen(
             onDismiss = { showTrash = false },
         )
     }
+    if (vm.wrapUpRequest.value) WrapUpSheet(vm, onDismiss = { vm.wrapUpRequest.value = false })
     if (manageFolders) ManageFoldersSheet(vm, folders, folderCounts, onDismiss = { manageFolders = false })
 }
 
@@ -650,6 +682,8 @@ private fun HomeHeader(
     sweepCount: Int,
     onSweep: () -> Unit,
     onWeb: () -> Unit,
+    onPick: () -> Unit,
+    onWrapUp: () -> Unit,
     onSettings: () -> Unit,
 ) {
     val collapsed = state.collapsedFraction
@@ -690,7 +724,7 @@ private fun HomeHeader(
                             }
                         }
                         IconButton(onClick = { onSearch(true) }) { Icon(Icons.Default.Search, "Search") }
-                        OverflowMenu(trashCount, onTrash, sweepCount, onSweep, onSettings)
+                        OverflowMenu(trashCount, onTrash, sweepCount, onSweep, onSettings, onWrapUp)
                     }
                 }
             }
@@ -747,6 +781,9 @@ private fun HomeHeader(
                     HeaderChip(title, onClick = onTitle, onClickLabel = "Switch folder", chevron = true) {
                         if (folder != null) FolderMark(folder, size = 18.dp)
                         else Icon(painterResource(R.drawable.ic_folder), null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                    HeaderChip("Pick for me", onClick = onPick) {
+                        Icon(Icons.Default.PlayArrow, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
                     }
                     HeaderChip("Idea web", onClick = onWeb) {
                         Icon(painterResource(R.drawable.shell_web), null, tint = scheme.primary, modifier = Modifier.size(18.dp))
@@ -854,6 +891,7 @@ private fun OverflowMenu(
     sweepCount: Int,
     onSweep: () -> Unit,
     onSettings: () -> Unit,
+    onWrapUp: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -872,6 +910,7 @@ private fun OverflowMenu(
                 onClick = { open = false; action() },
                 contentPadding = PaddingValues(horizontal = 16.dp),
             )
+            item("Wrap up the day", { Icon(painterResource(R.drawable.shell_clock), null) }, action = onWrapUp)
             item("Sweep old notes", { Icon(painterResource(R.drawable.shell_sweep), null) }, trailing = sweepCount.takeIf { it > 0 }?.toString(), action = onSweep)
             item("Trash", { Icon(Icons.Default.Delete, null) }, trailing = trashCount.takeIf { it > 0 }?.toString(), action = onTrash)
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)

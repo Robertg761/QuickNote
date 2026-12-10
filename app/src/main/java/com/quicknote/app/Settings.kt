@@ -50,6 +50,10 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
     var nudge by remember { mutableStateOf(p.morningNudge) }
     var nudgeMinutes by remember { mutableStateOf(p.morningMinutes) }
     var pickNudgeTime by remember { mutableStateOf(false) }
+    var wrap by remember { mutableStateOf(p.eveningWrap) }
+    var wrapMinutes by remember { mutableStateOf(p.eveningMinutes) }
+    var pickWrapTime by remember { mutableStateOf(false) }
+    var resurface by remember { mutableStateOf(p.resurfaceIdeas) }
     var calId by remember { mutableStateOf(p.calendarId) }
     var calendars by remember { mutableStateOf(CalendarHelper.listWritableCalendars(ctx)) }
     var hasCalPerm by remember { mutableStateOf(CalendarHelper.hasPermission(ctx)) }
@@ -67,14 +71,17 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
         p.autoReminder = autoRemind; p.morningNudge = nudge; p.morningMinutes = nudgeMinutes
         p.themeMode = Appearance.mode.name; p.dynamicColor = Appearance.dynamicColor
         p.reduceMotion = Motion.reduced
+        p.eveningWrap = wrap; p.eveningMinutes = wrapMinutes; p.resurfaceIdeas = resurface
     }
     LaunchedEffect(
         key, model, autoCal, autoFolder, calCtx, autoVoice, autoSave, calId, autoRemind, nudge, nudgeMinutes,
-        Appearance.mode, Appearance.dynamicColor, Motion.reduced,
+        Appearance.mode, Appearance.dynamicColor, Motion.reduced, wrap, wrapMinutes, resurface,
     ) { keep() }
     LaunchedEffect(nudge, nudgeMinutes) { Reminders.scheduleMorning(ctx, p) }
+    LaunchedEffect(wrap, wrapMinutes) { p.eveningWrap = wrap; p.eveningMinutes = wrapMinutes; Reminders.scheduleEvening(ctx, p) }
     fun leave() { keep(); onDone() }
     BackHandler { leave() }
+    if (pickWrapTime) NudgeTimeDialog(wrapMinutes, title = "Evening wrap-up time", onPick = { wrapMinutes = it; pickWrapTime = false }, onDismiss = { pickWrapTime = false })
     if (pickNudgeTime) NudgeTimeDialog(nudgeMinutes, onPick = { nudgeMinutes = it; pickNudgeTime = false }, onDismiss = { pickNudgeTime = false })
 
     val scheme = MaterialTheme.colorScheme
@@ -125,6 +132,27 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                         Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
                     }
                 }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SettingsGroup {
+                SwitchRow(
+                    "Evening wrap-up", wrap, icon = painterResource(R.drawable.shell_clock),
+                    subtitle = "One notification with what got done and what to carry to tomorrow. Silent on empty days",
+                ) { wrap = it }
+                if (wrap) {
+                    GroupDivider()
+                    val wrapLabel = java.time.LocalTime.of(wrapMinutes / 60, wrapMinutes % 60)
+                        .format(java.time.format.DateTimeFormatter.ofPattern(if (android.text.format.DateFormat.is24HourFormat(ctx)) "HH:mm" else "h:mm a"))
+                    SettingsRow(icon = null, title = "Wrap-up time", subtitle = null, onClick = { pickWrapTime = true }) {
+                        Text(wrapLabel, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+                    }
+                }
+                GroupDivider()
+                SwitchRow(
+                    "Bring back old ideas", resurface, icon = painterResource(R.drawable.shell_sparkle),
+                    subtitle = "One idea from a month or more ago appears under Now each day",
+                ) { resurface = it }
             }
 
             // --- Calendar ---
@@ -337,7 +365,7 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NudgeTimeDialog(minutes: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
+private fun NudgeTimeDialog(minutes: Int, title: String = "Morning nudge time", onPick: (Int) -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val state = rememberTimePickerState(
         initialHour = minutes / 60, initialMinute = minutes % 60,
@@ -346,7 +374,7 @@ private fun NudgeTimeDialog(minutes: Int, onPick: (Int) -> Unit, onDismiss: () -
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
-        title = { Text("Morning nudge time", style = MaterialTheme.typography.titleMedium) },
+        title = { Text(title, style = MaterialTheme.typography.titleMedium) },
         text = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TimePicker(state) } },
         confirmButton = { TextButton(onClick = { onPick(state.hour * 60 + state.minute) }) { Text("Set") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

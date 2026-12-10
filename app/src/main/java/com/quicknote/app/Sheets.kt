@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectable
@@ -338,7 +340,7 @@ private fun LocalDateTime.millis() = atZone(ZoneId.systemDefault()).toInstant().
 /** Quick reminder choices plus a date and time picker. Asks for notification permission first. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReminderDialog(n: Note, onDismiss: () -> Unit, onSet: (Long?) -> Unit) {
+fun ReminderDialog(n: Note, onDismiss: () -> Unit, onSet: (Long?) -> Unit, onRepeat: ((Repeat?) -> Unit)? = null) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     var pickDate by remember { mutableStateOf(false) }
@@ -404,6 +406,33 @@ fun ReminderDialog(n: Note, onDismiss: () -> Unit, onSet: (Long?) -> Unit) {
                         Icon(Icons.Default.DateRange, null, Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
                         Spacer(Modifier.width(12.dp))
                         Text("Pick date & time…", style = MaterialTheme.typography.bodyLarge)
+                    }
+                    if (onRepeat != null) {
+                        // Comes back by itself after it's ticked off: no need to write it down again.
+                        val current = Repeats.of(n)
+                        Text(
+                            "Repeat", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 6.dp),
+                        )
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            (listOf<Repeat?>(null) + Repeat.entries).forEach { r ->
+                                val selected = r == current
+                                Box(
+                                    Modifier.height(44.dp).clip(CircleShape)
+                                        .background(if (selected) scheme.primary.copy(alpha = 0.14f) else scheme.surfaceContainerHighest)
+                                        .selectable(selected = selected, role = Role.RadioButton) { onRepeat(r) }
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(r?.short ?: "Never", style = MaterialTheme.typography.labelLarge, color = if (selected) scheme.primary else scheme.onSurface)
+                                }
+                            }
+                        }
+                        if (current != null) Text(
+                            "When you tick it off it comes back: ${current.label.lowercase()}.",
+                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+                        )
                     }
                     if (!Reminders.canNotify(ctx) && Build.VERSION.SDK_INT >= 33) {
                         Text(
