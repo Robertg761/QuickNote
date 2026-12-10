@@ -4,6 +4,7 @@ Your notes and settings stay when you update.
 
 - **The app now opens on All.** You see every note as soon as you open QuickNote, grouped by when it is due, with ideas and plain notes below. The short **Now** list is still there, one tap away on the tab row.
 - Going back to "All notes" from a folder also lands on All.
+- **Notes are compact in the list.** Each card shows its title, one line of text and, for a list, how many items are done. Tap a note to open it in full, or hold it to open it up in place with its items and actions.
 
 **Also new since 1.8 (from 1.9)**
 - A sidebar with all your folders: tap ☰ at the top left, then a folder, to see all of its notes with related ones grouped together and a Filter button.

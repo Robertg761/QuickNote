@@ -628,13 +628,17 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                         val prose = remember(n.displayBody) { Checklist.prose(n.displayBody) }
                         if (prose.isNotEmpty() && prose != n.displayTitle.trim()) {
                             Spacer(Modifier.height(3.dp))
-                            Text(prose, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(prose, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = if (expanded) 2 else 1, overflow = TextOverflow.Ellipsis)
                         }
                         Spacer(Modifier.height(4.dp))
-                        ChecklistRows(listItems, max = if (expanded) Int.MAX_VALUE else 4, onToggle = { line ->
+                        // Collapsed, a list is one quiet line of progress; the items show once the card is opened up.
+                        if (expanded) ChecklistRows(listItems, max = Int.MAX_VALUE, onToggle = { line ->
                                 view.buzz(if (listItems.firstOrNull { it.line == line }?.checked == true) Buzz.UNDONE else Buzz.DONE)
                                 vm.toggleItem(n.id, line)
                             },
+                        ) else Text(
+                            "${listItems.count { it.checked }} of ${listItems.size} done",
+                            style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
                         )
                     } else if (body.isNotEmpty() && body != n.displayTitle.trim()) {
                         Spacer(Modifier.height(3.dp))
@@ -642,7 +646,7 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                             body,
                             style = MaterialTheme.typography.bodyMedium,
                             color = cs.onSurfaceVariant,
-                            maxLines = if (expanded) Int.MAX_VALUE else 2,
+                            maxLines = if (expanded) Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
