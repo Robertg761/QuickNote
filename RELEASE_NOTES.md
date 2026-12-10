@@ -1,4 +1,4 @@
-## What's new in QuickNote 2.0
+## What's new in QuickNote 1.8
 
 A big update built from a full review of how the app looks and feels. Your notes and settings stay when you update.
 
