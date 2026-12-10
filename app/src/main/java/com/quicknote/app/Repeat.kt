@@ -47,7 +47,13 @@ object Repeats {
         val base = n.dueLocalDate ?: n.reminderAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: today
         val next = next(base, r, today)
         val days = ChronoUnit.DAYS.between(base, next)
-        val reminder = n.reminderAt?.let { Instant.ofEpochMilli(it).atZone(zone).plusDays(days).toInstant().toEpochMilli() }
+        val reminder = n.reminderAt?.let {
+            val at = Instant.ofEpochMilli(it).atZone(zone)
+            // A reminder on or before the due day keeps its distance from it. One that was snoozed
+            // past the due day goes back onto the next day at the same time, so it can't drift.
+            if (!at.toLocalDate().isAfter(base)) at.plusDays(days).toInstant().toEpochMilli()
+            else next.atTime(at.toLocalTime()).atZone(zone).toInstant().toEpochMilli()
+        }
         val body = n.displayBody
         val moved = n.copy(
             dueDate = next.toString(), reminderAt = reminder, done = false, doneAt = null,

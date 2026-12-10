@@ -42,7 +42,7 @@ val LowColor = Color(0xFF2FA474)     // calm jade
 
 /** In low-stimulation mode the three priority colours become three quiet greys, darkest for high. */
 fun Priority.color() = if (Appearance.calm) when (this) {
-    Priority.HIGH -> Color(0xFF6E6E7A); Priority.MEDIUM -> Color(0xFF9A9AA6); Priority.LOW -> Color(0xFFBDBDC7)
+    Priority.HIGH -> Color(0xFF7C7C88); Priority.MEDIUM -> Color(0xFF93939F); Priority.LOW -> Color(0xFFA6A6B0)
 } else when (this) { Priority.HIGH -> HighColor; Priority.MEDIUM -> MediumColor; Priority.LOW -> LowColor }
 
 // ---------------------------------------------------------------------------------------------
@@ -265,10 +265,6 @@ fun QuickNoteTheme(content: @Composable () -> Unit) {
         }
     }
 
-    // Text size is the phone's own setting times the app's, so every screen follows it.
-    val density = LocalDensity.current
-    val scaled = remember(density, Appearance.textScale) { Density(density.density, density.fontScale * Appearance.textScale) }
-    CompositionLocalProvider(LocalDensity provides scaled) {
-        MaterialTheme(colorScheme = scheme, typography = QuickNoteTypography, shapes = QuickNoteShapes, content = content)
-    }
+    // Text size is applied to the whole activity (MainActivity.attachBaseContext), so sheets and dialogs follow it too.
+    MaterialTheme(colorScheme = scheme, typography = QuickNoteTypography, shapes = QuickNoteShapes, content = content)
 }

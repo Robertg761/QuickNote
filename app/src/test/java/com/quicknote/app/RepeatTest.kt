@@ -39,6 +39,14 @@ class RepeatTest {
         assertTrue(finished.id != "a")
     }
 
+    @Test fun aSnoozedReminderGoesBackOntoTheNextDay() {
+        val snoozed = wed.plusDays(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val n = Note(id = "a", rawText = "x", category = "task", dueDate = wed.toString(), reminderAt = snoozed, repeat = "DAILY")
+        val (moved, _) = Repeats.roll(n, now = 0, today = wed, zone = zone)!!
+        assertEquals(wed.plusDays(1).toString(), moved.dueDate)
+        assertEquals(snoozed, moved.reminderAt) // tomorrow 9:00, not the day after
+    }
+
     @Test fun plainNotesDoNotRoll() {
         assertNull(Repeats.roll(Note(rawText = "x")))
     }

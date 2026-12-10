@@ -45,10 +45,19 @@ object Photos {
         ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0) return null
         val opts = BitmapFactory.Options().apply { inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight, MAX_SIDE) }
-        val bmp = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+        val raw = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+        // Cameras store "which way up" beside the picture; turn it so portraits are not saved sideways.
+        val turn = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.use { android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) }
+        }.getOrNull()
+        val degrees = when (turn) { 3 -> 180f; 6 -> 90f; 8 -> 270f; else -> 0f }
+        val scale = (MAX_SIDE.toFloat() / maxOf(raw.width, raw.height)).coerceAtMost(1f)
+        val bmp = if (degrees == 0f && scale == 1f) raw else {
+            val m = android.graphics.Matrix().apply { postScale(scale, scale); postRotate(degrees) }
+            Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+        }
         val name = UUID.randomUUID().toString() + ".jpg"
         file(ctx, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
-        bmp.recycle()
         name
     }.getOrNull()
 
@@ -69,7 +78,7 @@ fun NotePhoto(name: String, modifier: Modifier = Modifier, targetPx: Int = 512, 
     val bmp by produceState<Bitmap?>(null, name, targetPx) {
         value = withContext(Dispatchers.IO) { Photos.load(ctx, name, targetPx) }
     }
-    val click = if (onClick != null) Modifier.clickable(role = Role.Image, onClickLabel = "View photo", onClick = onClick) else Modifier
+    val click = if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = "View photo", onClick = onClick) else Modifier
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh).then(click)) {
         bmp?.let {
             Image(it.asImageBitmap(), "Photo", contentScale = if (crop) ContentScale.Crop else ContentScale.Fit, modifier = Modifier.fillMaxSize())

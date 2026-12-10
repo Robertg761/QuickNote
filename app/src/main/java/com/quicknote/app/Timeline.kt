@@ -37,10 +37,16 @@ object Timeline {
         val mine = notes.filter { !it.inTrash && it.dueLocalDate == today && (!it.done || it.doneAt != null) }
         val noteEntries = mine.map { TimelineEntry(it.dueLocalTime, it.displayTitle, it.id, it.done) }
         val titles = mine.map { it.displayTitle.trim().lowercase() }.toSet()
-        val eventEntries = events.filter { it.title.trim().lowercase() !in titles }.map { e ->
+        val eventEntries = events.filter { it.title.trim().lowercase() !in titles }.mapNotNull { e ->
             val start = Instant.ofEpochMilli(e.start).atZone(zone)
             val end = Instant.ofEpochMilli(e.end).atZone(zone)
-            if (e.allDay || start.toLocalDate().isBefore(today)) TimelineEntry(null, e.title, null)
+            if (e.allDay) {
+                // All-day events are stored as UTC days; only the ones that cover today belong here.
+                val from = Instant.ofEpochMilli(e.start).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                val to = Instant.ofEpochMilli(e.end).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                val end = if (to.isAfter(from)) to else from.plusDays(1)
+                if (today.isBefore(from) || !today.isBefore(end)) null else TimelineEntry(null, e.title, null)
+            } else if (start.toLocalDate().isBefore(today)) TimelineEntry(null, e.title, null)
             else TimelineEntry(start.toLocalTime(), e.title, null, until = if (end.toLocalDate() == today) end.toLocalTime() else null)
         }
         val all = noteEntries + eventEntries
@@ -118,7 +124,8 @@ fun TimelineSheet(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> 
             var nowShown = false
             timed.forEach { e ->
                 if (!nowShown && e.time!!.isAfter(now)) { nowLine(); nowShown = true }
-                row(e, past = !e.time!!.isAfter(now) && !e.done && (e.until?.isAfter(now) != true))
+                // Only calendar events that are over fade; an open note stays at full strength until it is done.
+                row(e, past = e.noteId == null && !e.time!!.isAfter(now) && (e.until?.isAfter(now) != true))
             }
             if (timed.isNotEmpty() && !nowShown) nowLine()
 

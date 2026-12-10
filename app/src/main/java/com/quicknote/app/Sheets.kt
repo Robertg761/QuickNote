@@ -429,7 +429,7 @@ fun ReminderDialog(n: Note, onDismiss: () -> Unit, onSet: (Long?) -> Unit, onRep
                             }
                         }
                         if (current != null) Text(
-                            "When you tick it off it comes back: ${current.label.lowercase()}.",
+                            "When you tick it off it comes back: ${current.label.lowercase()}." + (if (n.dueDate != null && n.reminderAt == null) " It starts " + (dueLabel(n)?.lowercase() ?: "today") + "." else ""),
                             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 8.dp, top = 6.dp),
                         )

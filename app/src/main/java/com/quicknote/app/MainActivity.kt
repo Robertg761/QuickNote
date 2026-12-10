@@ -23,6 +23,15 @@ class MainActivity : ComponentActivity() {
     /** The note whose full page is open, or null. */
     val pageRequest get() = vm.pageRequest
 
+    /** The app's own text size multiplies the phone's, for every window the activity opens. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        val scale = runCatching { Prefs(newBase).textScale }.getOrDefault(1f)
+        if (scale == 1f) { super.attachBaseContext(newBase); return }
+        val config = android.content.res.Configuration(newBase.resources.configuration)
+        config.fontScale *= scale
+        super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

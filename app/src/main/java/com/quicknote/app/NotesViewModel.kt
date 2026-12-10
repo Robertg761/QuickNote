@@ -448,7 +448,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                         val merged = final.copy(
                             done = it.done, doneAt = it.doneAt, folder = it.folder ?: autoFolder,
                             reminderAt = at, reminderAuto = if (at != null && at == autoAt) true else it.reminderAuto,
-                            pinned = it.pinned, inShade = it.inShade,
+                            pinned = it.pinned, inShade = it.inShade, photos = it.photos, repeat = it.repeat,
                             deletedAt = it.deletedAt, suggestedFolder = null, edited = false,
                         )
                         // Words changed by hand while Claude was working always win over Claude's version.
@@ -492,12 +492,13 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 else {
                     // A repeating note moves on to its next day; this round is kept as a finished copy.
                     val roll = Repeats.roll(it, now)
-                    if (roll != null) { rolled = roll.first; listOf(roll.first, roll.second) }
+                    if (roll != null) { rolled = roll.first; lastRoll = it to roll.second.id; listOf(roll.first, roll.second) }
                     else listOf(it.copy(done = true, doneAt = now, pinned = false, inShade = false))
                 }
             }
         }
         val n = get(id) ?: return@launch
+        if (rolled != null) Reminders.cancel(ctx, id) // today's notification goes; its Done button must not roll it again
         Reminders.schedule(ctx, n) // cancels when done, re-arms when reopened
         val back = rolled?.dueLocalDate
         // A small pat on the back when the last thing on the Now list is finished.
@@ -505,7 +506,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             _allClear.value += 1
             _message.value = "That's everything for now. Nice work."
         } else if (back != null) {
-            _message.value = "Done. It comes back " + DateSpotter.Spotted(back, null, emptyList()).label().replaceFirstChar { it.lowercase() } + "."
+            _message.value = ROLLED_MESSAGE + "Done. Next one: " + DateSpotter.Spotted(back, null, emptyList()).label()
         }
     }
 
@@ -522,7 +523,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 val steps = withContext(Dispatchers.IO) { ClaudeOrganizer(key, prefs.model).breakDown(before) }
                 mutate { list ->
                     list.map { n ->
-                        if (n.id != id) n else {
+                        if (n.id != id) n
+                        else if (steps.isEmpty()) n.copy(state = before.state, error = before.error)
+                        else {
                             val text = n.displayBody.trim().takeIf { it != n.displayTitle.trim() }.orEmpty()
                             val added = steps.joinToString("\n") { "- [ ] $it" }
                             n.copy(
@@ -548,11 +551,23 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val name = withContext(Dispatchers.IO) { Photos.import(ctx, uri) }
         if (name == null) { _message.value = "That picture couldn't be opened."; return@launch }
         mutate { list -> list.map { if (it.id == id) it.copy(photos = it.photos + name) else it } }
+        if (get(id)?.photos?.contains(name) != true) withContext(Dispatchers.IO) { Photos.delete(ctx, listOf(name)) } // the note went away meanwhile
     }
 
     fun removePhoto(id: String, name: String) = viewModelScope.launch {
         mutate { list -> list.map { if (it.id == id) it.copy(photos = it.photos - name) else it } }
         withContext(Dispatchers.IO) { Photos.delete(ctx, listOf(name)) }
+    }
+
+    /** The last repeating note that was ticked: how it was before, and the id of the finished copy made for it. */
+    private var lastRoll: Pair<Note, String>? = null
+
+    /** Takes back the tick on a repeating note: it returns to how it was and the finished copy goes. */
+    fun undoRoll() = viewModelScope.launch {
+        val (before, finishedId) = lastRoll ?: return@launch
+        lastRoll = null
+        mutate { list -> list.filterNot { it.id == finishedId }.map { if (it.id == before.id) before else it } }
+        Reminders.schedule(ctx, before)
     }
 
     /** Makes a note come back after it is ticked off ([repeat] null stops that). A repeating note needs a day to start from. */
@@ -574,6 +589,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     val focusRequest = androidx.compose.runtime.mutableStateOf<String?>(null)
     /** When the running focus timer ends (epoch millis), or null when none is running. */
     val focusEndsAt = androidx.compose.runtime.mutableStateOf<Long?>(null)
+    /** The length chosen for the focus timer, and whether it has just run out. Here so a rotation keeps them. */
+    val focusMinutes = androidx.compose.runtime.mutableIntStateOf(25)
+    val focusFinished = androidx.compose.runtime.mutableStateOf(false)
     /** Notes already offered by "Pick for me" this time round, so "Another one" moves on. */
     private val offered = mutableSetOf<String>()
 
@@ -585,6 +603,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         if (pick == null) { _message.value = "Nothing waiting to be done. Enjoy it."; return false }
         offered.add(pick.id)
         stopFocusTimer()
+        focusFinished.value = false
         focusRequest.value = pick.id
         return true
     }
@@ -593,16 +612,21 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startFocusTimer(minutes: Int, title: String) {
         val at = System.currentTimeMillis() + minutes * 60_000L
+        focusMinutes.intValue = minutes
+        focusFinished.value = false
         focusEndsAt.value = at
         Reminders.scheduleFocusEnd(ctx, at, title)
     }
 
     fun stopFocusTimer() {
-        if (focusEndsAt.value != null) Reminders.cancelFocusEnd(ctx)
+        Reminders.cancelFocusEnd(ctx) // the alarm and any "Time's up" notification already showing
         focusEndsAt.value = null
     }
 
-    fun closeFocus() { stopFocusTimer(); focusRequest.value = null }
+    /** The timer ran out while the screen was showing it: the screen says so, no notification needed. */
+    fun focusTimerRanOut() { stopFocusTimer(); focusFinished.value = true }
+
+    fun closeFocus() { stopFocusTimer(); focusFinished.value = false; focusRequest.value = null }
 
     /** Gives a note a fresh date ([days] from today, same time of day) and a matching reminder. */
     fun reschedule(id: String, days: Long) = viewModelScope.launch {
@@ -613,7 +637,12 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                     // A time that has already gone by today is dropped rather than kept as "late" again.
                     val keepTime = n.dueLocalTime?.let { days > 0 || it.isAfter(java.time.LocalTime.now()) } ?: false
                     val moved = n.copy(dueDate = date.toString(), dueTime = if (keepTime) n.dueTime else null, reviewedAt = System.currentTimeMillis())
-                    moved.copy(reminderAt = if (prefs.autoReminder) autoReminderAt(moved) else null)
+                    // With automatic reminders off, a reminder set by hand moves to the new day at its own time.
+                    val byHand = n.reminderAt?.let {
+                        java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+                            .let { t -> date.atTime(t).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }
+                    }?.takeIf { it > System.currentTimeMillis() }
+                    moved.copy(reminderAt = if (prefs.autoReminder) autoReminderAt(moved) ?: byHand else byHand)
                 }
             }
         }
@@ -826,6 +855,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         /** Marks a note that is waiting only because no Claude key is set (also the old wording, so older notes match). */
         const val NO_KEY = "Add your Claude API key in Settings to organize notes."
         const val RECEIPT = "RECEIPT"
+        const val ROLLED_MESSAGE = "ROLLED:"
         const val PINNED_MESSAGE = "PINNED:"
         /** A message asking the screen to request the notification permission. */
         const val ASK_NOTIFICATIONS = "ASK_NOTIFICATIONS"
@@ -872,6 +902,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 ?: nowish.filter { it.priority == Priority.HIGH }.minByOrNull { it.createdAt }
                 ?: nowish.minWithOrNull(compareBy<Note> { it.priority.ordinal }.thenBy { it.createdAt })
                 ?: future.minWithOrNull(compareBy<Note> { it.dueLocalDate }.then(byDueTime))
+                // Without Claude nothing is marked as a to-do yet, so plain captured notes count too.
+                ?: list.filter { !it.done && !it.inTrash && it.state != ProcessState.PROCESSED && it.category == "note" && it.id !in skip }
+                    .minByOrNull { it.createdAt }
         }
 
         /**

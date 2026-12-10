@@ -240,10 +240,15 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                 }
                 GroupDivider()
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    RowLabel(rememberVectorPainter(Icons.Default.Search), "Text size", null)
+                    RowLabel(painterResource(R.drawable.shell_chip), "Text size", null)
                     Spacer(Modifier.height(12.dp))
                     SegmentPicker(TEXT_SIZES.map { it.first }, TEXT_SIZES.indexOfFirst { it.second == Appearance.textScale }.coerceAtLeast(1)) {
-                        Appearance.textScale = TEXT_SIZES[it].second
+                        if (Appearance.textScale != TEXT_SIZES[it].second) {
+                            Appearance.textScale = TEXT_SIZES[it].second
+                            p.textScale = Appearance.textScale
+                            // The size belongs to the whole screen, so it is redrawn once with the new one.
+                            (ctx as? android.app.Activity)?.recreate()
+                        }
                     }
                 }
                 GroupDivider()
@@ -264,8 +269,8 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
             SettingsGroup {
                 SwitchRow(
                     "Reduce motion", Motion.reduced, icon = painterResource(R.drawable.shell_sparkle),
-                    subtitle = "Things appear in place instead of sliding, growing or bouncing",
-                ) { Motion.reduced = it }
+                    subtitle = if (Appearance.calm) "Always on in low-stimulation mode" else "Things appear in place instead of sliding, growing or bouncing",
+                ) { if (!Appearance.calm) Motion.reduced = it }
             }
 
             // --- Your notes: the housekeeping that used to crowd the home screen's menu ---

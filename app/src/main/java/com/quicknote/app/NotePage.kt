@@ -288,13 +288,21 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
 /** One picture, as large as the screen allows, with a way to take it off the note. */
 @Composable
 private fun PhotoViewer(name: String, onRemove: () -> Unit, onDismiss: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text("Remove this photo?") },
+        text = { Text("It comes off the note and can't be brought back. The original in your gallery isn't touched.") },
+        confirmButton = { TextButton(onClick = { asking = false; onRemove() }) { Text("Remove") } },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text("Keep") } },
+    )
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             NotePhoto(name, Modifier.fillMaxSize(), targetPx = 1600, crop = false)
             Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().systemBarsPadding().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onRemove) { Text("Remove photo", color = Color.White) }
+                TextButton(onClick = { asking = true }) { Text("Remove photo", color = Color.White) }
             }
         }
     }

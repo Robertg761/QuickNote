@@ -106,7 +106,7 @@ object Reminders {
                 }
             )
         }
-        if (nm.getNotificationChannel(CHANNEL_MORNING) == null) {
+        run { // always, so the name follows what the channel is used for now
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_MORNING, "Morning and evening", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "A morning list of what's due today and an evening wrap-up"
@@ -224,6 +224,8 @@ object Reminders {
                     list.flatMap {
                         if (it.id != noteId) listOf(it)
                         // A repeating note moves on to its next day; this round is kept as a finished copy.
+                        // (Unless it was already ticked in the app and has moved on: then there is nothing left to do.)
+                        else if (it.repeat != null && it.dueLocalDate?.isAfter(java.time.LocalDate.now()) == true) listOf(it)
                         else Repeats.roll(it, now)?.let { (moved, finished) -> listOf(moved, finished) }
                             ?: listOf(it.copy(done = true, doneAt = now, pinned = false, inShade = false))
                     }
@@ -289,8 +291,10 @@ object Reminders {
     }
 
     /** Open things to do that belonged to today or earlier: what the wrap-up asks about. */
-    fun leftOver(notes: List<Note>, today: java.time.LocalDate = java.time.LocalDate.now()): List<Note> =
+    fun leftOver(notes: List<Note>, today: java.time.LocalDate = java.time.LocalDate.now(), now: java.time.LocalTime = java.time.LocalTime.now()): List<Note> =
         notes.filter { n -> !n.done && !n.inTrash && n.dueLocalDate?.let { !it.isAfter(today) } == true }
+            // Something set for later tonight isn't left over yet.
+            .filterNot { n -> n.dueLocalDate == today && n.dueLocalTime?.isAfter(now) == true }
             .sortedWith(compareBy<Note> { it.dueLocalDate }.then(byDueTime))
 
     /** What the evening notification says, or null on a day with nothing done and nothing left. */

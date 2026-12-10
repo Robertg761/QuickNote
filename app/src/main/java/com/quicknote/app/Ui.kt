@@ -125,6 +125,10 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
                     val res = snackbar.showSnackbar(ReceiptVisuals(r.text) { activity.pageRequest.value = r.noteId })
                     if (res == SnackbarResult.ActionPerformed) vm.undoReceipt(r)
                 }
+                m.startsWith(NotesViewModel.ROLLED_MESSAGE) -> {
+                    val r = snackbar.showSnackbar(m.removePrefix(NotesViewModel.ROLLED_MESSAGE), actionLabel = "Undo", duration = SnackbarDuration.Long)
+                    if (r == SnackbarResult.ActionPerformed) vm.undoRoll()
+                }
                 m == NotesViewModel.ASK_NOTIFICATIONS -> {
                     if (android.os.Build.VERSION.SDK_INT >= 33) calPerm.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
                     else vm.notificationPermissionAnswered()
@@ -834,7 +838,7 @@ private fun HeaderChip(
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.pressScale(interaction, 0.96f).height(36.dp).clip(CircleShape).background(scheme.surfaceContainerHigh)
+        Modifier.pressScale(interaction, 0.96f).height(44.dp).clip(CircleShape).background(scheme.surfaceContainerHigh)
             .clickable(interactionSource = interaction, indication = ripple(), role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
             .padding(start = 12.dp, end = if (chevron) 8.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,

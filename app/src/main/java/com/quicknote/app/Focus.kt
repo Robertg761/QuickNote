@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -47,16 +48,18 @@ fun FocusScreen(noteId: String, vm: NotesViewModel, onOpenPage: (String) -> Unit
     val cs = MaterialTheme.colorScheme
     val view = LocalView.current
     BackHandler { vm.closeFocus() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(noteId) { focusManager.clearFocus() } // the capture bar lets go of the keyboard
 
-    var minutes by remember { mutableIntStateOf(25) }
+    var minutes by vm.focusMinutes
     val endsAt by vm.focusEndsAt
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var finished by remember(noteId) { mutableStateOf(false) }
+    var finished by vm.focusFinished
     LaunchedEffect(endsAt) {
         val end = endsAt ?: return@LaunchedEffect
         while (true) {
             now = System.currentTimeMillis()
-            if (now >= end) { finished = true; view.buzz(Buzz.DONE); vm.focusEndsAt.value = null; break }
+            if (now >= end) { view.buzz(Buzz.DONE); vm.focusTimerRanOut(); break }
             delay(500)
         }
     }
@@ -190,7 +193,7 @@ fun WrapUpSheet(vm: NotesViewModel, onDismiss: () -> Unit) {
                         Text(n.displayTitle, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         dueLabel(n)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant) }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { vm.delete(n.id) }) { Text("Let go", color = cs.onSurfaceVariant) }
+                            TextButton(onClick = { vm.delete(n.id) }) { Text("To Trash", color = cs.onSurfaceVariant) }
                             TextButton(onClick = { vm.toggleDone(n.id) }) { Text("I did it") }
                             TextButton(onClick = { vm.reschedule(n.id, 1) }) { Text("Tomorrow") }
                         }

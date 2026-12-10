@@ -971,7 +971,7 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
                     if (n.isAction && !n.done) PillAction(
                         painterResource(R.drawable.shell_clock), "Focus on this", onClick = { vm.focusOn(n.id) },
                     )
-                    if (!n.done) PillAction(painterResource(R.drawable.list_ic_sparkle), "Break it down", onClick = { vm.breakDown(n.id) })
+                    if (!n.done && !(n.state == ProcessState.PENDING && n.error == null)) PillAction(painterResource(R.drawable.list_ic_sparkle), "Break it down", onClick = { vm.breakDown(n.id) })
                     if (!n.done) PillAction(
                         painterResource(R.drawable.shell_pin), if (n.pinned) "Unpin" else "Pin",
                         tint = if (n.pinned) cs.primary else cs.onSurfaceVariant,
@@ -1036,7 +1036,7 @@ fun PillAction(icon: Painter, label: String, onClick: () -> Unit, tint: Color = 
     Row(
         Modifier
             .pressScale(interaction, 0.94f)
-            .height(40.dp)
+            .height(44.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(interactionSource = interaction, indication = ripple(), role = Role.Button, onClick = onClick)
