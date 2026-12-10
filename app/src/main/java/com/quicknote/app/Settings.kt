@@ -46,6 +46,8 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
     var autoCal by remember { mutableStateOf(p.autoCalendar) }
     var autoFolder by remember { mutableStateOf(p.autoFolder) }
     var autoRemoveFolders by remember { mutableStateOf(p.autoRemoveEmptyFolders) }
+    var splitDumps by remember { mutableStateOf(p.splitDumps) }
+    var weeklyTidy by remember { mutableStateOf(p.weeklyTidy) }
     var calCtx by remember { mutableStateOf(p.calendarContext) }
     var autoVoice by remember { mutableStateOf(p.autoStartVoice) }
     var autoSave by remember { mutableStateOf(p.autoSaveVoice) }
@@ -363,6 +365,18 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                     icon = painterResource(R.drawable.ic_folder),
                     subtitle = "Claude puts each new note in a folder, creating new folders when needed",
                 ) { autoFolder = it }
+                GroupDivider()
+                SwitchRow(
+                    "Split brain dumps", splitDumps,
+                    icon = painterResource(R.drawable.shell_sparkle),
+                    subtitle = "When one note holds several separate thoughts, each becomes its own linked note",
+                ) { splitDumps = it; p.splitDumps = it }
+                GroupDivider()
+                SwitchRow(
+                    "Weekly folder tidy", weeklyTidy,
+                    icon = painterResource(R.drawable.ic_folder),
+                    subtitle = "Once a week, offer to merge folders that mean the same thing. Nothing moves without your OK",
+                ) { weeklyTidy = it; p.weeklyTidy = it }
                 GroupDivider()
                 SwitchRow(
                     "Remove empty folders", autoRemoveFolders,

@@ -78,6 +78,29 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("auto_remove_empty_folders", false)
         set(v) = sp.edit().putBoolean("auto_remove_empty_folders", v).apply()
 
+    /** Split a brain dump that holds several separate thoughts into separate, linked notes. */
+    var splitDumps: Boolean
+        get() = sp.getBoolean("split_dumps", true)
+        set(v) = sp.edit().putBoolean("split_dumps", v).apply()
+
+    /** Once a week, look for folders that mean the same thing and offer to merge them. */
+    var weeklyTidy: Boolean
+        get() = sp.getBoolean("weekly_tidy", true)
+        set(v) = sp.edit().putBoolean("weekly_tidy", v).apply()
+
+    /** When the weekly folder tidy last looked (epoch millis). */
+    var lastTidyCheck: Long
+        get() = sp.getLong("last_tidy_check", 0L)
+        set(v) = sp.edit().putLong("last_tidy_check", v).apply()
+
+    /** Notes the user moved to another folder by hand, newest first, so filing learns from them. */
+    var filingLessons: List<String>
+        get() = runCatching {
+            val a = org.json.JSONArray(sp.getString("filing_lessons", "[]"))
+            (0 until a.length()).map { a.getString(it) }
+        }.getOrDefault(emptyList())
+        set(v) = sp.edit().putString("filing_lessons", org.json.JSONArray(v.take(15)).toString()).apply()
+
     /** Set a reminder automatically when a note has a date or time. */
     var autoReminder: Boolean
         get() = sp.getBoolean("auto_reminder", true)

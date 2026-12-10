@@ -1,4 +1,13 @@
-## What's new in QuickNote 1.10
+## What's new in QuickNote 1.11
+
+Your notes and settings stay when you update.
+
+- **Brain dumps get split up.** Say or type several things at once ("call mum Sunday, app idea: dark widget, we need milk") and each thought becomes its own note, filed in its own folder and linked to the others. A single thought, a list or several points about one project stay together. The message says "Split into 3 notes", and **Undo** puts it back as one note. Switch it off in Settings under "Split brain dumps".
+- **Smarter filing.** Claude now sees a few example notes from each folder, so it picks the folder you already have instead of making a near-copy. It reuses your existing tags, which also links more related notes together.
+- **It learns from you.** When you move a note to a different folder, similar notes go there next time.
+- **Folder tidy.** Once a week QuickNote looks for folders that mean the same thing (like "Work" and "Job Stuff") and offers to merge them. You tick which merges to do; nothing moves without your OK. Run it any time from the folder sidebar with **Tidy folders**, or switch the weekly check off in Settings.
+
+## Earlier: QuickNote 1.10
 
 Your notes and settings stay when you update.
 

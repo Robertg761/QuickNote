@@ -29,6 +29,16 @@ data class OrganizePlan(
     val visible: Boolean get() = loading || error != null || groups.isNotEmpty()
 }
 
+/** The weekly folder tidy: folders that look like duplicates, waiting for the user's OK. */
+data class FolderTidy(
+    val loading: Boolean = false,
+    val merges: List<FolderMerge> = emptyList(),
+    val error: String? = null,
+    /** Shown because the user asked (vs. found by the weekly check). Only then are "all tidy" and errors shown. */
+    val asked: Boolean = false,
+    val open: Boolean = false,
+)
+
 data class Briefing(val loading: Boolean = false, val text: String? = null, val error: String? = null)
 
 class NotesViewModel(app: Application) : AndroidViewModel(app) {
@@ -85,6 +95,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private val _organize = MutableStateFlow(OrganizePlan())
     val organize: StateFlow<OrganizePlan> = _organize.asStateFlow()
 
+    private val _tidy = MutableStateFlow(FolderTidy())
+    val tidy: StateFlow<FolderTidy> = _tidy.asStateFlow()
+
     private var lastDeleted: Note? = null
 
     init {
@@ -95,6 +108,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         Reminders.syncPinned(ctx, _notes.value)
         // The reminder notification's Done / Snooze buttons edit notes on disk; pick those up.
         NotesBus.listener = { viewModelScope.launch { reload() } }
+        weeklyTidyCheck()
     }
 
     override fun onCleared() { NotesBus.listener = null }
@@ -199,6 +213,11 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun moveToFolder(id: String, folder: String?) = viewModelScope.launch {
         val f = folder?.let { createFolder(it) }
+        // A hand move is a lesson for automatic filing: similar notes go there next time.
+        val n = get(id)
+        if (f != null && n != null && n.state == ProcessState.PROCESSED && !f.equals(n.folder, ignoreCase = true)) {
+            prefs.filingLessons = Filing.remember(prefs.filingLessons, Filing.lesson(n.displayTitle, n.folder, f))
+        }
         mutate { list -> list.map { if (it.id == id) it.copy(folder = f) else it } }
     }
 
@@ -261,6 +280,80 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissOrganize() { _organize.value = OrganizePlan() }
 
+    // ---- AI: weekly folder tidy ---------------------------------------------------------------
+
+    /** Once a week, quietly look for duplicate folders; if there are any, a message offers to review them. */
+    private fun weeklyTidyCheck() {
+        if (!prefs.weeklyTidy || prefs.apiKey.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (now - prefs.lastTidyCheck < TIDY_EVERY_MS) return
+        if (allFolders(active).size < 4) return
+        prefs.lastTidyCheck = now
+        runTidy(asked = false)
+    }
+
+    /** "Tidy folders" in the sidebar. */
+    fun tidyFoldersNow() {
+        if (prefs.apiKey.isBlank()) { _tidy.value = FolderTidy(error = "Add your Claude API key in Settings first.", asked = true, open = true); return }
+        if (allFolders(active).size < 2) { _message.value = "There's nothing to tidy yet."; return }
+        prefs.lastTidyCheck = System.currentTimeMillis()
+        runTidy(asked = true)
+    }
+
+    private fun runTidy(asked: Boolean) {
+        _tidy.value = FolderTidy(loading = true, asked = asked, open = asked)
+        viewModelScope.launch {
+            val result = try {
+                val notesNow = active
+                val info = Filing.folderInfo(allFolders(notesNow), notesNow, perFolder = 4)
+                val merges = withContext(Dispatchers.IO) { ClaudeOrganizer(prefs.apiKey, prefs.model).suggestFolderMerges(info) }
+                FolderTidy(merges = merges, asked = asked, open = asked)
+            } catch (e: Exception) {
+                FolderTidy(error = e.message ?: "Something went wrong", asked = asked, open = asked)
+            }
+            if (asked) { _tidy.value = result; return@launch }
+            // Found by the weekly check: say so quietly, and only when there is something to tidy.
+            _tidy.value = if (result.merges.isEmpty()) FolderTidy() else result
+            if (result.merges.isNotEmpty()) _message.value = TIDY_READY
+        }
+    }
+
+    /** Shows the tidy sheet with ready-made suggestions (screenshots only). */
+    internal fun previewTidy(merges: List<FolderMerge>) { _tidy.value = FolderTidy(merges = merges, asked = true, open = true) }
+
+    fun openTidy() { _tidy.value = _tidy.value.copy(open = true) }
+    fun dismissTidy() { _tidy.value = FolderTidy() }
+
+    /** Applies the merges the user kept ticked: every note moves into the kept folder, the others go away. */
+    fun applyTidy(merges: List<FolderMerge>) = viewModelScope.launch {
+        _tidy.value = FolderTidy()
+        if (merges.isEmpty()) return@launch
+        var moved = 0
+        merges.forEach { m -> moved += mergeFolders(m.from, m.into) }
+        val n = merges.sumOf { it.from.size }
+        _message.value = "Merged $n folder${if (n == 1) "" else "s"} · moved $moved note${if (moved == 1) "" else "s"}"
+    }
+
+    /** Moves every note (and keyword rule) from [from] into [into], then removes [from]. Returns how many notes moved. */
+    private suspend fun mergeFolders(from: List<String>, into: String): Int {
+        val target = createFolder(into) ?: return 0
+        val gone = from.map { it.lowercase() }.filter { it != target.lowercase() }.toSet()
+        if (gone.isEmpty()) return 0
+        var moved = 0
+        mutate { list -> list.map { if (it.folder?.lowercase() in gone) { moved++; it.copy(folder = target) } else it } }
+        saveFolders(allFolders(active).filterNot { it.lowercase() in gone })
+        _rules.value = _rules.value.map { if (it.folder.lowercase() in gone) it.copy(folder = target) else it }
+        prefs.folderRules = _rules.value
+        // The kept folder keeps its own look; a merged folder's look goes with it.
+        saveFolderStyles(_folderStyles.value - gone)
+        // Past hand moves now point at the kept folder.
+        prefs.filingLessons = prefs.filingLessons.map { l ->
+            val dest = l.substringAfter(" belongs in ").substringBefore(" (not ")
+            if (dest.lowercase() in gone) Filing.lesson(l.substringBefore(" belongs in ").trim('"'), null, target) else l
+        }
+        return moved
+    }
+
     // ---- Reminders ----------------------------------------------------------------------------
 
     fun setReminder(id: String, at: Long?) = viewModelScope.launch {
@@ -301,12 +394,17 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** What automatic filing just did to a note, so it can be shown and taken back. */
-    data class Receipt(val noteId: String, val text: String, val filed: Boolean, val reminded: Boolean)
+    data class Receipt(
+        val noteId: String, val text: String, val filed: Boolean, val reminded: Boolean,
+        /** The extra notes a split brain dump made, and the dump's full words, so Undo can put it back together. */
+        val splitIds: List<String> = emptyList(), val fullText: String? = null,
+    )
     @Volatile var lastReceipt: Receipt? = null
         private set
 
     /** Takes back what the receipt describes: the note leaves the folder and loses the reminder it was given. */
     fun undoReceipt(r: Receipt) = viewModelScope.launch {
+        if (r.splitIds.isNotEmpty()) { unsplit(r); return@launch }
         mutate { list ->
             list.map {
                 if (it.id != r.noteId) it
@@ -317,6 +415,29 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (r.reminded) Reminders.cancel(ctx, r.noteId)
+    }
+
+    /**
+     * Undo for a split brain dump: the extra notes go away and the first note gets the whole dump
+     * back, tidied again as one note that is never split again.
+     */
+    private suspend fun unsplit(r: Receipt) {
+        val gone = _notes.value.filter { it.id in r.splitIds }
+        gone.forEach { n ->
+            Reminders.cancel(ctx, n.id)
+            n.calendarEventId?.let { ev -> withContext(Dispatchers.IO) { runCatching { CalendarHelper.deleteEvent(ctx, ev) } } }
+        }
+        val ids = r.splitIds.toSet()
+        mutate { list ->
+            list.filter { it.id !in ids }.map {
+                if (it.id != r.noteId) it.copy(links = it.links.filterNot { l -> l in ids })
+                else it.copy(
+                    rawText = r.fullText ?: it.rawText, keepWhole = true, state = ProcessState.PENDING, error = null,
+                    links = it.links.filterNot { l -> l in ids }, folder = if (r.filed) null else it.folder,
+                )
+            }
+        }
+        process(r.noteId, force = true)
     }
 
     /**
@@ -419,20 +540,38 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val note = (get(id) ?: return).let { if (it.edited) it.copy(rawText = (it.title + "\n" + it.body).trim()) else it }
             if (note.state == ProcessState.PROCESSED && !force) return
             if (note.rawText.isBlank()) return
-            val organized = withContext(Dispatchers.IO) {
+            // Only a fresh capture is split; a retry, a hand-edited note or an undone split stays one note.
+            val allowSplit = prefs.splitDumps && !force && !note.edited && !note.keepWhole && Filing.mightHoldSeveral(note.rawText)
+            val parts = withContext(Dispatchers.IO) {
                 val events = if (prefs.calendarContext && CalendarHelper.hasPermission(ctx)) {
                     val today = LocalDate.now()
                     CalendarHelper.describe(CalendarHelper.eventsBetween(ctx, today, today.plusDays(7)))
                 } else null
-                ClaudeOrganizer(key, prefs.model).organize(note, events, allFolders(active), NoteLinks(active).candidates(note))
-            }.let { o ->
-                // A date the capture bar already showed is kept unless Claude read a different one.
+                val notesNow = active
+                ClaudeOrganizer(key, prefs.model).organize(
+                    note, events,
+                    folders = Filing.folderInfo(allFolders(notesNow), notesNow),
+                    linkCandidates = NoteLinks(notesNow).candidates(note),
+                    tags = Filing.topTags(notesNow),
+                    lessons = prefs.filingLessons,
+                    allowSplit = allowSplit,
+                )
+            }
+            val current = get(id)
+            // Words changed by hand while Claude was working win, and then the note stays whole.
+            val changedByHand = current != null && (current.title != note.title || current.body != note.body || (current.edited && !note.edited))
+            val split = parts.size > 1 && !changedByHand && current?.inTrash != true
+            val siblings = if (split) parts.map { it.id } else emptyList()
+            fun withoutDate(n: Note) = n.copy(dueDate = null, dueTime = null, wantsCalendar = false)
+            val organized = parts.first().let { o ->
+                // A date the capture bar already showed is kept unless Claude read a different one
+                // (after a split, Claude's reading per thought is the better one).
                 when {
-                    note.noDate -> o.copy(dueDate = null, dueTime = null, wantsCalendar = false) // "Don't set a date" still stands
-                    o.dueDate == null && note.dueDate != null -> o.copy(dueDate = note.dueDate, dueTime = note.dueTime)
+                    note.noDate -> withoutDate(o) // "Don't set a date" still stands
+                    !split && o.dueDate == null && note.dueDate != null -> o.copy(dueDate = note.dueDate, dueTime = note.dueTime)
                     else -> o
                 }
-            }
+            }.let { if (split) it.copy(links = (it.links + siblings - it.id).distinct()) else it.copy(rawText = note.rawText) }
             var final = organized
             if (prefs.autoCalendar && organized.wantsCalendar && organized.calendarEventId == null) {
                 val evId = withContext(Dispatchers.IO) { CalendarHelper.addEvent(ctx, prefs, organized) }
@@ -444,7 +583,6 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val rules = _rules.value
             // Auto-filing: the user's own folder wins, then a keyword rule, then Claude's pick
             // (which may be a brand-new folder).
-            val current = get(id)
             val byRule = FolderRules.apply(final.copy(folder = current?.folder), rules).folder
             val autoFolder = when {
                 current?.folder != null -> current?.folder
@@ -456,19 +594,31 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             // A reminder given at capture follows the date if Claude corrected it; one the user set is left alone.
             val wasAuto = current?.reminderAt != null && current.reminderAuto
             val autoAt = if (prefs.autoReminder && (current?.reminderAt == null || wasAuto) && current?.done != true) autoReminderAt(final) else null
+
+            // The other thoughts of a split brain dump become notes of their own, filed the same way.
+            val extras = if (!split) emptyList() else parts.drop(1).map { p ->
+                var e = (if (note.noDate) withoutDate(p) else p).copy(links = (p.links + siblings - p.id).distinct())
+                if (prefs.autoCalendar && e.wantsCalendar) {
+                    withContext(Dispatchers.IO) { CalendarHelper.addEvent(ctx, prefs, e) }?.let { e = e.copy(calendarEventId = it) }
+                }
+                val folder = FolderRules.apply(e.copy(folder = null), rules).folder
+                    ?: if (prefs.autoFolder) e.suggestedFolder?.let { createFolder(it) } else null
+                val at = if (prefs.autoReminder) autoReminderAt(e) else null
+                e.copy(folder = folder, reminderAt = at, reminderAuto = at != null, suggestedFolder = null)
+            }
+
             mutate { list ->
-                list.map {
+                extras + list.map {
                     // Keep what the user set while Claude was working (done, reminder, trash).
                     if (it.id != id) it else {
-                        val follow = wasAuto && it.reminderAt == current?.reminderAt && !it.done && autoAt != null
+                        val follow = wasAuto && it.reminderAt == current?.reminderAt && !it.done && (autoAt != null || split)
                         val at = if (follow) autoAt else it.reminderAt ?: autoAt
                         val merged = final.copy(
                             done = it.done, doneAt = it.doneAt, folder = it.folder ?: autoFolder,
-                            reminderAt = at, reminderAuto = if (at != null && at == autoAt) true else it.reminderAuto,
+                            reminderAt = at, reminderAuto = when { at == null -> false; at == autoAt -> true; else -> it.reminderAuto },
                             pinned = it.pinned, inShade = it.inShade, photos = it.photos, repeat = it.repeat,
-                            deletedAt = it.deletedAt, suggestedFolder = null, edited = false,
+                            deletedAt = it.deletedAt, suggestedFolder = null, edited = false, keepWhole = it.keepWhole,
                         )
-                        // Words changed by hand while Claude was working always win over Claude's version.
                         if (it.title != note.title || it.body != note.body || (it.edited && !note.edited))
                             merged.copy(title = it.title, body = it.body, rawText = it.rawText, edited = it.edited)
                         else merged
@@ -478,14 +628,24 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val saved = get(id)
             val reminded = autoAt != null && saved?.reminderAt == autoAt
             if (saved != null) Reminders.schedule(ctx, saved) // also clears an alarm that no longer applies
+            extras.forEach { if (it.hasUpcomingReminder) Reminders.schedule(ctx, it) }
             val filed = current?.folder == null && byRule == null && autoFolder != null
-            val parts = listOfNotNull(
+            val parts2 = if (split) {
+                val where = (listOfNotNull(saved?.folder) + extras.mapNotNull { it.folder }).distinctBy { it.lowercase() }
+                listOfNotNull(
+                    "Split into ${extras.size + 1} notes",
+                    if (where.isNotEmpty()) "filed in " + where.take(3).joinToString(", ") + (if (where.size > 3) "…" else "") else null,
+                )
+            } else listOfNotNull(
                 if (filed) "Filed in $autoFolder" else null,
                 if (reminded) (if (filed) "reminder " else "Reminder set for ") + reminderLabel(autoAt!!) else null,
             )
-            if (bulk) { if (filed) bulkFiled.incrementAndGet() }
-            else if (parts.isNotEmpty()) {
-                lastReceipt = Receipt(id, parts.joinToString(" · "), filed = filed, reminded = reminded)
+            if (bulk) { if (filed) bulkFiled.incrementAndGet(); bulkFiled.addAndGet(extras.count { it.folder != null }) }
+            else if (parts2.isNotEmpty()) {
+                lastReceipt = Receipt(
+                    id, parts2.joinToString(" · "), filed = filed, reminded = reminded,
+                    splitIds = extras.map { it.id }, fullText = if (split) note.rawText else null,
+                )
                 _message.value = RECEIPT
             }
         } catch (e: OrganizerException) {
@@ -872,6 +1032,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         /** Marks a note that is waiting only because no Claude key is set (also the old wording, so older notes match). */
         const val NO_KEY = "Add your Claude API key in Settings to organize notes."
         const val RECEIPT = "RECEIPT"
+        const val TIDY_READY = "TIDY_READY"
+        const val TIDY_EVERY_MS = 7L * 24 * 60 * 60 * 1000
         const val ROLLED_MESSAGE = "ROLLED:"
         const val PINNED_MESSAGE = "PINNED:"
         /** A message asking the screen to request the notification permission. */
