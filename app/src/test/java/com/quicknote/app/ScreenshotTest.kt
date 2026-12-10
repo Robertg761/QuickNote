@@ -230,6 +230,14 @@ class ScreenshotTest {
         shot("8_all_notes")
     }
 
+    /** The app lands on All; Now (the short list) is one tap away. */
+    @Test fun now_view() {
+        launch()
+        compose.onNodeWithText("Now").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        shot("25_now_view")
+    }
+
     @Test fun idea_web() {
         launch()
         compose.onNodeWithText("Idea web").performClick()

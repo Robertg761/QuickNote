@@ -246,7 +246,7 @@ private fun HomeScreen(
     onSettings: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    var filter by rememberSaveable { mutableStateOf(Filter.NOW) }
+    var filter by rememberSaveable { mutableStateOf(Filter.ALL) } // the app lands on everything; Now is one tap away
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     // While searching the big header is hidden, so it must not swallow the first part of a scroll.
@@ -263,7 +263,7 @@ private fun HomeScreen(
     fun closeSidebar() { scope.launch { drawer.close() } }
     fun selectFolder(f: FolderFilter) {
         folderFilter = f
-        filter = if (f == FolderFilter.All) Filter.NOW else Filter.ALL
+        filter = Filter.ALL
         extra = SearchFilters()
         closeSidebar()
     }
