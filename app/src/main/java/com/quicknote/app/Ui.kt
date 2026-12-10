@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import androidx.activity.result.contract.ActivityResultContracts
@@ -122,7 +123,11 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
                 }
                 m == NotesViewModel.RECEIPT -> vm.lastReceipt?.let { r ->
                     // What automatic filing just did, with a way to take it back or change it.
-                    val res = snackbar.showSnackbar(ReceiptVisuals(r.text) { activity.pageRequest.value = r.noteId })
+                    val res = snackbar.showSnackbar(ReceiptVisuals(r.text) {
+                        // "View": straight to where it went. A filed note is shown in its folder.
+                        if (r.filed) { activity.pageRequest.value = null; vm.showInFolderRequest.value = r.noteId }
+                        else activity.pageRequest.value = r.noteId
+                    })
                     if (res == SnackbarResult.ActionPerformed) vm.undoReceipt(r)
                 }
                 m.startsWith(NotesViewModel.ROLLED_MESSAGE) -> {
@@ -251,7 +256,20 @@ private fun HomeScreen(
     var folderFilter by remember { mutableStateOf<FolderFilter>(FolderFilter.All) }
     var extra by remember { mutableStateOf(SearchFilters()) }
     var showFilters by remember { mutableStateOf(false) }
-    var showFolders by remember { mutableStateOf(false) }
+    // The sidebar: every folder, one tap away. A folder opens on all of its notes.
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    fun closeSidebar() { scope.launch { drawer.close() } }
+    fun selectFolder(f: FolderFilter) {
+        folderFilter = f
+        filter = if (f == FolderFilter.All) Filter.NOW else Filter.ALL
+        extra = SearchFilters()
+        closeSidebar()
+    }
+    BackHandler(enabled = drawer.isOpen) { closeSidebar() }
+    // The keyboard steps aside while the sidebar is open.
+    LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) focusManager.clearFocus() }
     var newFolder by remember { mutableStateOf(false) }
     var folderActions by remember { mutableStateOf<String?>(null) }
     var manageFolders by remember { mutableStateOf(false) }
@@ -272,6 +290,16 @@ private fun HomeScreen(
             kotlinx.coroutines.delay(2500)
             activity.openNoteRequest.value = null
         }
+    }
+    // "View" on the filing message: open the folder the note went to and bring the note into view.
+    val showInFolder by vm.showInFolderRequest
+    LaunchedEffect(showInFolder) {
+        val id = showInFolder ?: return@LaunchedEffect
+        val target = notes.firstOrNull { it.id == id }
+        folderFilter = target?.folder?.let { FolderFilter.In(it) } ?: FolderFilter.All
+        filter = Filter.ALL; searching = false; query = ""; extra = SearchFilters()
+        kotlinx.coroutines.delay(2500)
+        vm.showInFolderRequest.value = null
     }
     val ownFolders by vm.folderNames.collectAsStateWithLifecycle()
 
@@ -296,6 +324,10 @@ private fun HomeScreen(
     val shown = remember(notes, view, query, searchedFolder, extra, index) {
         NotesViewModel.filter(notes, view, query, searchedFolder, extra, index)
     }
+    // Inside a folder everything is shown, newest first, with related notes in groups of their own.
+    val folderView = folderFilter != FolderFilter.All && view == Filter.ALL && !activeSearch
+    val clusters = remember(shown, folderView) { if (folderView) RelatedGroups.of(shown) else null }
+    val listed = remember(shown, folderView) { if (folderView) NotesViewModel.newestFirst(shown) else shown }
     val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
     val topTags = remember(notes) {
         notes.flatMap { it.tags }.map { it.lowercase() }.groupingBy { it }.eachCount().entries
@@ -352,6 +384,25 @@ private fun HomeScreen(
     // The big line greets you; a folder's name takes its place while you are inside one.
     val headline = if (folderFilter == FolderFilter.All) greeting() else title
 
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = !searching || drawer.isOpen,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.widthIn(max = 320.dp),
+            ) {
+                FolderSidebar(
+                    folders = folders, counts = folderCounts, unfiled = unfiledCount, total = totalOpen, selected = folderFilter,
+                    onSelect = { selectFolder(it) },
+                    onFolderActions = { folderActions = it },
+                    onNew = { newFolder = true },
+                    onOrganize = { closeSidebar(); vm.organizeIdeas() },
+                    onManage = { closeSidebar(); manageFolders = true },
+                )
+            }
+        },
+    ) {
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         Column(Modifier.fillMaxSize().nestedScroll(pullToSearch).nestedScroll(scroll.nestedScrollConnection)) {
             HomeHeader(
@@ -361,7 +412,7 @@ private fun HomeScreen(
                 headline = headline,
                 folder = (folderFilter as? FolderFilter.In)?.name,
                 summary = summaryLine(openActions, dueToday, doneToday),
-                onTitle = { showFolders = true },
+                onTitle = { scope.launch { drawer.open() } },
                 searching = searching,
                 query = query,
                 onQuery = { query = it },
@@ -386,7 +437,27 @@ private fun HomeScreen(
                 !searching,
                 enter = fadeIn(tween(160)) + expandVertically(Motion.size),
                 exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
-            ) { FilterTabs(filter = filter, onSelect = { filter = it }) }
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { FilterTabs(filter = filter, onSelect = { filter = it }) }
+                    // Inside a folder the list can be narrowed by kind, importance or tag.
+                    if (folderFilter != FolderFilter.All) {
+                        val on = !extra.isEmpty
+                        Box(
+                            Modifier.padding(end = 16.dp, top = 2.dp, bottom = 8.dp).height(36.dp).clip(CircleShape)
+                                .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .clickable(role = Role.Button, onClickLabel = "Filter this folder") { showFilters = true }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (on) "Filter · ${extra.count}" else "Filter", style = MaterialTheme.typography.labelLarge,
+                                color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
 
             // Day one: capture works straight away; tidying by Claude is an offer you can close for good.
             var setupHint by remember { mutableStateOf(vm.prefs.apiKey.isBlank() && !vm.prefs.setupHintDismissed) }
@@ -466,8 +537,9 @@ private fun HomeScreen(
                     bottomPadding = navBottom + 96.dp,
                 )
             } else NotesList(
-                notes = shown,
-                grouped = view == Filter.ALL && !activeSearch,
+                notes = listed,
+                clusters = clusters,
+                grouped = view == Filter.ALL && !activeSearch && !folderView,
                 vm = vm,
                 onEdit = onEdit,
                 state = listState,
@@ -486,7 +558,7 @@ private fun HomeScreen(
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = navBottom + 96.dp),
-                openNoteId = openNoteId,
+                openNoteId = openNoteId ?: showInFolder,
                 footer = if (view == Filter.NOW && !searching && (hiddenInNow > 0 || sweepCount > 0 || resurfaced != null)) ({
                     Column {
                         resurfaced?.let { r ->
@@ -513,22 +585,12 @@ private fun HomeScreen(
         )
         Composer(vm, activity, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding())
     }
-
-    if (showFolders) {
-        FolderSheet(
-            folders = folders, counts = folderCounts, unfiled = unfiledCount, total = totalOpen, selected = folderFilter,
-            onSelect = { folderFilter = it; showFolders = false },
-            onFolderActions = { folderActions = it },
-            onNew = { newFolder = true },
-            onOrganize = { showFolders = false; vm.organizeIdeas() },
-            onManage = { showFolders = false; manageFolders = true },
-            onDismiss = { showFolders = false },
-        )
     }
+
     if (showFilters) FilterSheet(extra, allTags, onChange = { extra = it }, onDismiss = { showFilters = false })
     if (newFolder) {
         TextInputDialog("New folder", placeholder = "e.g. App ideas", confirmLabel = "Create", onDismiss = { newFolder = false }) {
-            vm.createFolder(it)?.let { f -> folderFilter = FolderFilter.In(f); showFolders = false }
+            vm.createFolder(it)?.let { f -> selectFolder(FolderFilter.In(f)) }
             newFolder = false
         }
     }
@@ -711,8 +773,9 @@ private fun HomeHeader(
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         // The folder name slides up into the bar as the big title scrolls away.
+                        IconButton(onClick = onTitle) { Icon(Icons.Default.Menu, "Folders") }
                         Row(
-                            Modifier.weight(1f).padding(start = 8.dp).clip(CircleShape).clickable(enabled = collapsed > 0.55f, onClick = onTitle)
+                            Modifier.weight(1f).clip(CircleShape).clickable(enabled = collapsed > 0.55f, onClick = onTitle)
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
                                 .graphicsLayer {
                                     val t = ((collapsed - 0.55f) / 0.45f).coerceIn(0f, 1f)
@@ -971,8 +1034,8 @@ private fun FilterTabs(filter: Filter, onSelect: (Filter) -> Unit) {
     }
 }
 
-/** The receipt for automatic filing: "Undo" is the snackbar's action and "Change" opens the note. */
-private class ReceiptVisuals(override val message: String, val onChange: () -> Unit) : SnackbarVisuals {
+/** The receipt for automatic filing: "Undo" is the snackbar's action and "View" goes to where the note went. */
+private class ReceiptVisuals(override val message: String, val onView: () -> Unit) : SnackbarVisuals {
     override val actionLabel = "Undo"
     override val withDismissAction = false
     override val duration = SnackbarDuration.Long
@@ -991,8 +1054,8 @@ private fun QuickSnackbar(data: SnackbarData) {
         Row(Modifier.padding(start = 18.dp, end = 6.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(data.visuals.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
             (data.visuals as? ReceiptVisuals)?.let { r ->
-                TextButton(onClick = { r.onChange(); data.dismiss() }, colors = ButtonDefaults.textButtonColors(contentColor = scheme.inverseOnSurface)) {
-                    Text("Change", style = MaterialTheme.typography.labelLarge)
+                TextButton(onClick = { r.onView(); data.dismiss() }, colors = ButtonDefaults.textButtonColors(contentColor = scheme.inverseOnSurface)) {
+                    Text("View", style = MaterialTheme.typography.labelLarge)
                 }
             }
             data.visuals.actionLabel?.let { label ->

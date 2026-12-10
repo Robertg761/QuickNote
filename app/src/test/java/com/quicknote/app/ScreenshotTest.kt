@@ -7,6 +7,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -94,20 +99,47 @@ class ScreenshotTest {
         captureScreenRoboImage("screenshots/$name.png")
     }
 
+    /** Holding a note shows its quick actions in place (a plain tap opens the note). */
+    private fun showActions(title: String) {
+        compose.onNodeWithText(title).performTouchInput { longClick() }
+    }
+
+    private fun clickLabelled(label: String) {
+        compose.onNode(SemanticsMatcher("click label is $label") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }).performClick()
+    }
+
+    /** One tap on a folder in the sidebar shows all of its notes, related ones together. */
+    @Test fun folder_view() {
+        launch()
+        compose.onNodeWithContentDescription("Folders").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        clickLabelled("Show Home")
+        compose.mainClock.advanceTimeBy(1500)
+        shot("23_folder_view")
+    }
+
+    /** One tap on a note opens it. */
+    @Test fun tap_opens_note() {
+        launch()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Send sprint recap").performClick()
+        shotWithoutIdle("24_tap_opens_note")
+    }
+
     @Test fun home_light() { launch(); shot("1_home_light") }
 
     @Test fun home_dark() { launch(dark = true); shot("2_home_dark") }
 
     @Test fun note_expanded() {
         launch()
-        compose.onNodeWithText("Call the dentist").performClick()
+        showActions("Call the dentist")
         compose.mainClock.advanceTimeBy(800)
         shot("3_note_expanded")
     }
 
     @Test fun folder_switcher() {
         launch()
-        compose.onAllNodesWithText("All notes")[1].performClick()
+        compose.onNodeWithContentDescription("Folders").performClick()
         compose.mainClock.advanceTimeBy(1000)
         shot("4_folder_switcher")
     }
@@ -139,7 +171,7 @@ class ScreenshotTest {
         // No microphone here, so the box opens ready for typing instead of listening.
         org.robolectric.Shadows.shadowOf(ctx as android.app.Application).denyPermissions(android.Manifest.permission.RECORD_AUDIO)
         launch()
-        compose.onNodeWithText("Call the dentist").performClick()
+        showActions("Call the dentist")
         compose.mainClock.advanceTimeBy(800)
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
@@ -149,7 +181,7 @@ class ScreenshotTest {
 
     @Test fun reminder_dialog() {
         launch()
-        compose.onNodeWithText("Call the dentist").performClick()
+        showActions("Call the dentist")
         compose.mainClock.advanceTimeBy(800)
         compose.onNodeWithText("Reminder").performClick()
         compose.mainClock.advanceTimeBy(800)
@@ -165,7 +197,7 @@ class ScreenshotTest {
 
     @Test fun folder_colours() {
         launch()
-        compose.onAllNodesWithText("All notes")[1].performClick()
+        compose.onNodeWithContentDescription("Folders").performClick()
         compose.mainClock.advanceTimeBy(1000)
         compose.onNodeWithContentDescription("Folder options for Home").performClick()
         compose.mainClock.advanceTimeBy(800)
@@ -174,7 +206,7 @@ class ScreenshotTest {
 
     @Test fun pin_note() {
         launch()
-        compose.onNodeWithText("Call the dentist").performClick()
+        showActions("Call the dentist")
         compose.mainClock.advanceTimeBy(800)
         compose.onNodeWithText("More").performClick()
         compose.mainClock.advanceTimeBy(600)
@@ -183,7 +215,7 @@ class ScreenshotTest {
 
     @Test fun new_folder_dialog() {
         launch()
-        compose.onAllNodesWithText("All notes")[1].performClick()
+        compose.onNodeWithContentDescription("Folders").performClick()
         compose.mainClock.advanceTimeBy(1000)
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false

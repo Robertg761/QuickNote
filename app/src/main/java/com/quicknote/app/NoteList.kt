@@ -216,6 +216,8 @@ fun NotesList(
     openNoteId: String? = null,
     /** Shown after the last note, e.g. "12 more in All". */
     footer: (@Composable () -> Unit)? = null,
+    /** Inside a folder: named groups of related notes, shown in place of the plain list. */
+    clusters: List<Pair<String, List<Note>>>? = null,
 ) {
     val ld = LocalLayoutDirection.current
     val padding = PaddingValues(
@@ -243,10 +245,18 @@ fun NotesList(
     val groups = remember(notes, grouped, today) { if (grouped) groupNotes(notes, today) else emptyList() }
 
     // Bring the note a reminder was about into view.
-    LaunchedEffect(openNoteId, groups, grouped) {
+    LaunchedEffect(openNoteId, groups, grouped, clusters) {
         val id = openNoteId ?: return@LaunchedEffect
         var index = -1
-        if (!grouped) index = notes.indexOfFirst { it.id == id }
+        if (clusters != null) {
+            var pos = 0
+            for ((_, list) in clusters) {
+                pos++ // header
+                val i = list.indexOfFirst { it.id == id }
+                if (i >= 0) { index = pos + i; break }
+                pos += list.size
+            }
+        } else if (!grouped) index = notes.indexOfFirst { it.id == id }
         else {
             var pos = 0
             for ((section, list) in groups) {
@@ -261,7 +271,19 @@ fun NotesList(
     }
 
     LazyColumn(modifier = modifier.fillMaxSize(), state = state, contentPadding = padding) {
-        if (!grouped) {
+        if (clusters != null) {
+            var start = 0
+            clusters.forEachIndexed { index, (title, list) ->
+                item(key = "cluster_$index", contentType = "header") {
+                    GroupHeader(
+                        title, list.size, first = index == 0,
+                        modifier = Modifier.animateItem(fadeInSpec = tween(220), placementSpec = Motion.placement, fadeOutSpec = tween(150)),
+                    )
+                }
+                noteItems(list, vm, onEdit, showFolder, if (intro) start else -1, openNoteId)
+                start += list.size + 1
+            }
+        } else if (!grouped) {
             noteItems(notes, vm, onEdit, showFolder, if (intro) 0 else -1, openNoteId)
         } else {
             var start = 0
@@ -315,6 +337,24 @@ fun NoteCard(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
 // ---------------------------------------------------------------------------------------------
 // Section header and empty state
 // ---------------------------------------------------------------------------------------------
+
+/** The name of a group of related notes inside a folder. */
+@Composable
+private fun GroupHeader(title: String, count: Int, first: Boolean, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier.fillMaxWidth().padding(top = if (first) 4.dp else 20.dp, bottom = 4.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title.uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.08.em, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(count.toString(), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant.copy(alpha = 0.7f))
+    }
+}
 
 @Composable
 private fun SectionHeader(
@@ -551,10 +591,11 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                 .combinedClickable(
                     interactionSource = interaction,
                     indication = ripple(),
-                    onClick = { expanded = !expanded },
-                    onLongClick = { view.buzz(Buzz.HOLD); (view.context as? MainActivity)?.pageRequest?.value = n.id },
-                    onClickLabel = if (expanded) "Collapse" else "Show actions",
-                    onLongClickLabel = "Open",
+                    // One tap opens the note. Holding it shows the quick actions in place.
+                    onClick = { (view.context as? MainActivity)?.pageRequest?.value = n.id },
+                    onLongClick = { view.buzz(Buzz.HOLD); expanded = !expanded },
+                    onClickLabel = "Open",
+                    onLongClickLabel = if (expanded) "Hide actions" else "Show actions",
                 )
                 .animateContentSize(Motion.size)
                 .padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
