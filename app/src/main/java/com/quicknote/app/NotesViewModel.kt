@@ -156,6 +156,20 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         mutate { list -> list.map { if (it.folder.equals(name, ignoreCase = true)) it.copy(folder = null) else it } }
     }
 
+    /** Takes the named folders (lowercase) off the folder list. A folder a keyword rule files into is kept. */
+    private fun dropFolders(names: Set<String>) {
+        if (names.isEmpty()) return
+        val ruled = _rules.value.map { it.folder.lowercase() }.toSet()
+        val kept = _folderList.value.filterNot { it.lowercase() in names && it.lowercase() !in ruled }
+        if (kept.size != _folderList.value.size) saveFolders(kept)
+    }
+
+    /** "Remove empty folders" was just switched on: clear out the ones that are empty right now. */
+    fun removeEmptyFoldersNow() {
+        val used = active.mapNotNull { it.folder?.lowercase() }.toSet()
+        dropFolders(_folderList.value.map { it.lowercase() }.filter { it !in used }.toSet())
+    }
+
     private fun saveFolderStyles(styles: Map<String, FolderStyle>) {
         _folderStyles.value = styles
         prefs.folderStyles = styles
@@ -262,6 +276,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val before = _notes.value
         _notes.update(block)
         withContext(Dispatchers.IO) { store.save(_notes.value) }
+        if (prefs.autoRemoveEmptyFolders) dropFolders(emptiedFolders(before, _notes.value))
         // Keep the lasting "pinned" notifications in step with the notes they show.
         if (before.any { it.inShade } || _notes.value.any { it.inShade }) Reminders.syncPinned(ctx, _notes.value)
     }
@@ -954,6 +969,15 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (!at.isAfter(now)) return null
             return at.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+
+        /**
+         * Folders (lowercase) that held a note in [before] and hold none in [after]; notes in Trash
+         * don't count. A folder that was empty all along (one just made) is never in this set.
+         */
+        fun emptiedFolders(before: List<Note>, after: List<Note>): Set<String> {
+            fun used(l: List<Note>) = l.filter { !it.inTrash }.mapNotNull { it.folder?.lowercase() }.toSet()
+            return used(before) - used(after)
         }
 
         /** Inside a folder: everything, the newest first, with finished things at the end. */

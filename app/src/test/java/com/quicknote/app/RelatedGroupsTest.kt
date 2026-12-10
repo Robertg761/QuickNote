@@ -46,4 +46,13 @@ class RelatedGroupsTest {
         val list = listOf(note("old", "Old", 1), note("done", "Done", 9, done = true), note("new", "New", 5))
         assertEquals(listOf("new", "old", "done"), NotesViewModel.newestFirst(list).map { it.id })
     }
+
+    @Test fun a_folder_counts_as_emptied_only_when_its_last_note_leaves() {
+        val a = note("a", "Alpha", 1)
+        val b = note("b", "Bravo", 2).copy(folder = "Work")
+        assertEquals(setOf("work"), NotesViewModel.emptiedFolders(listOf(a, b), listOf(a, b.copy(folder = null))))
+        assertEquals(setOf("work"), NotesViewModel.emptiedFolders(listOf(a, b), listOf(a, b.copy(deletedAt = 5L)))) // Trash doesn't count
+        assertEquals(emptySet<String>(), NotesViewModel.emptiedFolders(listOf(a, b), listOf(a, b, note("c", "Charlie", 3))))
+        assertEquals(emptySet<String>(), NotesViewModel.emptiedFolders(listOf(a), listOf(a))) // a folder never used is left alone
+    }
 }
