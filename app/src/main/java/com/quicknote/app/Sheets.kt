@@ -62,6 +62,7 @@ fun FolderSidebar(
     onNew: () -> Unit,
     onOrganize: () -> Unit,
     onManage: () -> Unit,
+    onTidy: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     run {
@@ -82,6 +83,7 @@ fun FolderSidebar(
             HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = scheme.outlineVariant)
             SheetAction(rememberVectorPainter(Icons.Default.Add), "New folder", onClick = onNew)
             SheetAction(painterResource(R.drawable.shell_sparkle), "Organize with AI", tint = scheme.tertiary, onClick = onOrganize)
+            if (folders.size >= 2) SheetAction(painterResource(R.drawable.ic_folder), "Tidy folders", tint = scheme.tertiary, onClick = onTidy)
             if (folders.isNotEmpty()) SheetAction(rememberVectorPainter(Icons.Default.Settings), "Folders & rules", onClick = onManage)
         }
     }
@@ -620,6 +622,84 @@ fun OrganizeSheet(plan: OrganizePlan, notes: List<Note>, onApply: () -> Unit, on
                         TextButton(onClick = onDismiss) { Text("Cancel") }
                         Spacer(Modifier.width(8.dp))
                         Button(onClick = onApply, shape = CircleShape) { Text("Apply") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Folder tidy: merge look-alike folders, each one ticked off by the user first
+// ---------------------------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FolderTidySheet(tidy: FolderTidy, onApply: (List<FolderMerge>) -> Unit, onRetry: () -> Unit, onDismiss: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    // Every suggestion starts ticked; untick the ones that should stay apart.
+    var kept by remember(tidy.merges) { mutableStateOf(tidy.merges.indices.toSet()) }
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = scheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_folder), null, tint = scheme.tertiary, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Tidy folders", style = MaterialTheme.typography.titleLarge)
+            }
+            Spacer(Modifier.height(12.dp))
+            when {
+                tidy.loading -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 24.dp)) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Text("Looking for folders that mean the same thing…", style = MaterialTheme.typography.bodyMedium)
+                }
+                tidy.error != null -> {
+                    Text(tidy.error, style = MaterialTheme.typography.bodyMedium, color = scheme.error)
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onDismiss) { Text("Close") }
+                        Button(onClick = onRetry, shape = CircleShape) { Text("Try again") }
+                    }
+                }
+                tidy.merges.isEmpty() -> {
+                    Text("Your folders are already tidy. Nothing to merge.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Button(onClick = onDismiss, shape = CircleShape) { Text("Done") }
+                    }
+                }
+                else -> {
+                    Text(
+                        "These folders look like they belong together. Untick any you want to keep apart. Nothing moves until you tap Merge.",
+                        style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
+                    )
+                    Column(Modifier.weight(1f, fill = false).heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
+                        tidy.merges.forEachIndexed { i, m ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+                                    .clickable { kept = if (i in kept) kept - i else kept + i }.padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Checkbox(checked = i in kept, onCheckedChange = { kept = if (it) kept + i else kept - i })
+                                Spacer(Modifier.width(4.dp))
+                                Column(Modifier.weight(1f).padding(top = 10.dp)) {
+                                    Text(
+                                        m.from.joinToString(", ") + "  →  " + m.into,
+                                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                                    )
+                                    if (m.why.isNotBlank()) Text(m.why, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onDismiss) { Text("Not now") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = { onApply(tidy.merges.filterIndexed { i, _ -> i in kept }) },
+                            enabled = kept.isNotEmpty(), shape = CircleShape,
+                        ) { Text("Merge") }
                     }
                 }
             }

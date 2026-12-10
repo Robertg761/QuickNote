@@ -70,6 +70,7 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
     val notes by vm.notes.collectAsStateWithLifecycle()
     val briefing by vm.briefing.collectAsStateWithLifecycle()
     val organize by vm.organize.collectAsStateWithLifecycle()
+    val tidy by vm.tidy.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
@@ -129,6 +130,11 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
                         else activity.pageRequest.value = r.noteId
                     })
                     if (res == SnackbarResult.ActionPerformed) vm.undoReceipt(r)
+                }
+                m == NotesViewModel.TIDY_READY -> {
+                    val n = vm.tidy.value.merges.sumOf { it.from.size + 1 }
+                    val r = snackbar.showSnackbar("$n folders look like duplicates", actionLabel = "Review", duration = SnackbarDuration.Long)
+                    if (r == SnackbarResult.ActionPerformed) vm.openTidy() else if (!vm.tidy.value.open) vm.dismissTidy()
                 }
                 m.startsWith(NotesViewModel.ROLLED_MESSAGE) -> {
                     val r = snackbar.showSnackbar(m.removePrefix(NotesViewModel.ROLLED_MESSAGE), actionLabel = "Undo", duration = SnackbarDuration.Long)
@@ -218,6 +224,15 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
             onApply = { vm.applyOrganize(organize) },
             onRetry = { vm.organizeIdeas() },
             onDismiss = { vm.dismissOrganize() },
+        )
+    }
+
+    if (tidy.open) {
+        FolderTidySheet(
+            tidy = tidy,
+            onApply = { vm.applyTidy(it) },
+            onRetry = { vm.tidyFoldersNow() },
+            onDismiss = { vm.dismissTidy() },
         )
     }
 
@@ -398,6 +413,7 @@ private fun HomeScreen(
                     onFolderActions = { folderActions = it },
                     onNew = { newFolder = true },
                     onOrganize = { closeSidebar(); vm.organizeIdeas() },
+                    onTidy = { closeSidebar(); vm.tidyFoldersNow() },
                     onManage = { closeSidebar(); manageFolders = true },
                 )
             }

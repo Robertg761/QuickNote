@@ -54,6 +54,8 @@ data class Note(
     val repeat: String? = null,
     /** File names of pictures attached to the note (see Photos). */
     val photos: List<String> = emptyList(),
+    /** A split brain dump was undone: keep this note whole from now on. */
+    val keepWhole: Boolean = false,
 ) {
     val displayTitle: String get() = title.ifBlank {
         (if (edited) body else rawText).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80) ?: "Untitled note"
@@ -82,6 +84,7 @@ data class Note(
         put("edited", edited); put("noDate", noDate); put("reminderAuto", reminderAuto)
         put("repeat", repeat ?: JSONObject.NULL)
         if (photos.isNotEmpty()) put("photos", JSONArray(photos))
+        if (keepWhole) put("keepWhole", true)
     }
 
     val inTrash: Boolean get() = deletedAt != null
@@ -145,6 +148,7 @@ data class Note(
                 reminderAuto = o.optBoolean("reminderAuto"),
                 repeat = optStr("repeat"),
                 photos = o.optJSONArray("photos")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+                keepWhole = o.optBoolean("keepWhole"),
             )
         }
     }

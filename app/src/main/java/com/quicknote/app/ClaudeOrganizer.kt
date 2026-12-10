@@ -30,9 +30,10 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         .timeout(Duration.ofSeconds(60))
         .build()
 
-    private val noteSchema: JsonOutputFormat = run {
+    /** The fields Claude fills in for one note. */
+    private val noteProperties: LinkedHashMap<String, Any> = run {
         fun str(desc: String) = mapOf("type" to "string", "description" to desc)
-        val properties = linkedMapOf<String, Any>(
+        linkedMapOf(
             "title" to str("Short, clear title, max ~8 words."),
             "body" to str("Cleaned-up, readable version of the note. Fix transcription errors, filler words and grammar; keep the user's meaning and every concrete detail. Use short paragraphs or '- ' bullet lines for lists/steps. Do not invent facts."),
             "priority" to mapOf("type" to "string", "enum" to listOf("high", "medium", "low"),
@@ -42,19 +43,36 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             "due_time" to str("24h HH:mm if a specific time is implied, else empty string."),
             "duration_minutes" to mapOf("type" to "integer", "description" to "Expected event length in minutes if it is an event/appointment, else 0."),
             "add_to_calendar" to mapOf("type" to "boolean", "description" to "true only if this is an appointment, meeting, event, deadline or time-bound reminder that has a due_date."),
-            "tags" to mapOf("type" to "array", "items" to mapOf("type" to "string"), "description" to "1-4 short lowercase topic tags."),
+            "tags" to mapOf("type" to "array", "items" to mapOf("type" to "string"), "description" to "1-4 short lowercase topic tags. Reuse the user's existing tags (listed) whenever one fits; only add a new tag when none does."),
             "related" to mapOf("type" to "array", "items" to mapOf("type" to "integer"),
                 "description" to "Numbers of the user's existing notes (from the numbered list) that are genuinely connected to this one: same project, idea, person or goal. At most 4. Empty when nothing is clearly connected or no list is given."),
-            "folder" to str("Folder to file this note in. Use the exact name of one of the user's existing folders if it fits; otherwise invent a short, specific new folder name (1-3 words, Title Case) for the note's topic or project. Avoid vague names like Misc, Other or General."),
+            "folder" to str("Folder to file this note in. Strongly prefer one of the user's existing folders (exact name) whose example notes are on the same topic, and follow the user's past corrections. Only when no existing folder fits, invent a short, specific new folder name (1-3 words, Title Case). Never invent a folder that means the same as an existing one, and avoid vague names like Misc, Other or General."),
         )
-        JsonOutputFormat.builder().schema(
-            JsonOutputFormat.Schema.builder()
-                .putAdditionalProperty("type", JsonValue.from("object"))
-                .putAdditionalProperty("properties", JsonValue.from(properties))
-                .putAdditionalProperty("required", JsonValue.from(properties.keys.toList()))
-                .putAdditionalProperty("additionalProperties", JsonValue.from(false))
-                .build()
-        ).build()
+    }
+
+    private fun objectSchema(properties: Map<String, Any>) = mapOf(
+        "type" to "object", "properties" to properties,
+        "required" to properties.keys.toList(), "additionalProperties" to false,
+    )
+
+    private fun format(schema: Map<String, Any>): JsonOutputFormat = JsonOutputFormat.builder().schema(
+        JsonOutputFormat.Schema.builder().apply { schema.forEach { (k, v) -> putAdditionalProperty(k, JsonValue.from(v)) } }.build()
+    ).build()
+
+    /** One note, as before. */
+    private val noteSchema: JsonOutputFormat = format(objectSchema(noteProperties))
+
+    /** A brain dump that may hold several separate thoughts: one entry per thought. */
+    private val splitSchema: JsonOutputFormat = run {
+        val part = LinkedHashMap<String, Any>()
+        part["source"] = mapOf("type" to "string", "description" to "The user's own words (as given, uncleaned) that make up this thought. Together the parts cover the whole input.")
+        part.putAll(noteProperties)
+        format(objectSchema(mapOf(
+            "notes" to mapOf(
+                "type" to "array", "items" to objectSchema(part),
+                "description" to "Usually exactly ONE entry. Use several only when the input clearly holds separate, unrelated thoughts (see the rules).",
+            ),
+        )))
     }
 
     private fun nowLine(): String {
@@ -98,17 +116,56 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         return response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
     }
 
-    fun organize(note: Note, upcomingEvents: String?, folders: List<String> = emptyList(), linkCandidates: List<Note> = emptyList()): Note {
+    /**
+     * Tidies one captured note. With [allowSplit], a ramble that holds several separate thoughts
+     * comes back as several notes: the first is [note] itself, the rest are new notes. [folders]
+     * shows what each folder holds, [tags] are tags already in use and [lessons] are the user's
+     * own past filing corrections.
+     */
+    fun organize(
+        note: Note,
+        upcomingEvents: String?,
+        folders: List<FolderInfo> = emptyList(),
+        linkCandidates: List<Note> = emptyList(),
+        tags: List<String> = emptyList(),
+        lessons: List<String> = emptyList(),
+        allowSplit: Boolean = false,
+    ): List<Note> {
         val system = buildString {
             append("You are the organizer inside a quick-capture note app. The user dictates or types a raw thought; ")
             append("you clean it up and sort it. Voice transcripts can contain misheard words — infer the intended word from context. ")
             append("Write in the user's voice (first person if they used it). Keep it concise.\n")
             append(nowLine())
-            append("\nThe user's existing folders: ")
-            append(if (folders.isEmpty()) "(none yet)" else folders.joinToString(", "))
+            if (allowSplit) {
+                append("\n\nThe user often brain-dumps several things at once. Split the input into separate notes ONLY when it clearly ")
+                append("holds separate thoughts that each stand on their own and belong in different places, e.g. a reminder to call someone, ")
+                append("an app idea and a shopping item. Keep it as ONE note when it is one thought with details, one list (shopping list, steps, ")
+                append("packing list), or several points about the same project, person or plan. When in doubt, keep one note. At most 8 notes, ")
+                append("in the order they were said. Every word of the input must end up in exactly one note's 'source'.")
+            }
+            append("\n\nThe user's existing folders")
+            if (folders.isEmpty()) append(": (none yet)")
+            else {
+                append(" (with their newest notes as examples):\n")
+                folders.forEach { f ->
+                    append("- ").append(f.name).append(" (").append(f.count).append(" notes)")
+                    if (f.examples.isNotEmpty()) append(": ").append(f.examples.joinToString("; ") { "\"$it\"" })
+                    append("\n")
+                }
+            }
+            if (lessons.isNotEmpty()) {
+                append("\nThe user moved these notes by hand, so file similar notes the same way:\n")
+                lessons.forEach { append("- ").append(it).append("\n") }
+            }
+            if (tags.isNotEmpty()) append("\nTags already in use (reuse them): ").append(tags.joinToString(", ")).append("\n")
             if (linkCandidates.isNotEmpty()) {
-                append("\n\nThe user's existing notes (for the 'related' field only; never copy their content into this note):\n")
-                linkCandidates.forEachIndexed { i, c -> append(i + 1).append(". ").append(c.displayTitle.take(80)).append("\n") }
+                append("\nThe user's existing notes (for the 'related' field only; never copy their content into this note):\n")
+                linkCandidates.forEachIndexed { i, c ->
+                    append(i + 1).append(". ").append(c.displayTitle.take(80))
+                    val gist = c.displayBody.replace(Regex("\\s+"), " ").take(70)
+                    if (gist.isNotBlank() && !gist.startsWith(c.displayTitle.take(20))) append(" — ").append(gist)
+                    append("\n")
+                }
             }
             if (!upcomingEvents.isNullOrBlank()) {
                 append("\n\nThe user's calendar for the next 7 days (for context, e.g. to resolve 'after my dentist appointment'):\n")
@@ -117,16 +174,33 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         }
         val params = MessageCreateParams.builder()
             .model(model)
-            .maxTokens(4000L)
+            .maxTokens(if (allowSplit) 8000L else 4000L)
             .system(system)
             .addUserMessage(note.rawText)
             .build()
-        val o = JSONObject(call { effort -> params.toBuilder().outputConfig(outputConfig(noteSchema, effort)).build() })
+        val o = JSONObject(call { effort -> params.toBuilder().outputConfig(outputConfig(if (allowSplit) splitSchema else noteSchema, effort)).build() })
+        val names = folders.map { it.name }
+        if (!allowSplit) return listOf(toNote(note, o, names, linkCandidates))
+        val arr = o.optJSONArray("notes")
+        val parts = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.take(8)
+        if (parts.isEmpty()) throw OrganizerException("Claude's answer was empty. Tap Retry.")
+        if (parts.size == 1) return listOf(toNote(note, parts[0], names, linkCandidates))
+        // Each thought keeps its own words as its raw text, so a later Retry tidies only that thought.
+        return parts.mapIndexed { i, p ->
+            val source = p.optString("source").trim()
+            val base = if (i == 0) note.copy(rawText = source.ifBlank { note.rawText })
+            else Note(rawText = source.ifBlank { p.optString("body") }, createdAt = note.createdAt - i, noDate = note.noDate)
+            toNote(base, p, names, linkCandidates)
+        }
+    }
+
+    /** Reads one note's fields from Claude's answer onto [note]. */
+    private fun toNote(note: Note, o: JSONObject, folders: List<String>, linkCandidates: List<Note>): Note {
         val dueDate = o.optString("due_date").trim().ifBlank { null }
         val dueTime = o.optString("due_time").trim().ifBlank { null }
         val duration = o.optInt("duration_minutes", 0).takeIf { it > 0 }
         val tagsArr = o.optJSONArray("tags")
-        val tags = if (tagsArr == null) emptyList() else (0 until tagsArr.length()).map { tagsArr.getString(it) }
+        val tags = if (tagsArr == null) emptyList() else (0 until tagsArr.length()).map { tagsArr.getString(it).trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
         val wantsCal = o.optBoolean("add_to_calendar") && dueDate != null
         val relatedArr = o.optJSONArray("related")
         val links = if (relatedArr == null) emptyList() else (0 until relatedArr.length())
@@ -134,16 +208,56 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         val folderRaw = cleanFolderName(o.optString("folder"))
         val suggested = folders.firstOrNull { it.equals(folderRaw, ignoreCase = true) } ?: folderRaw.ifEmpty { null }
         return note.copy(
-                title = o.optString("title"),
-                body = o.optString("body"),
-                priority = when (o.optString("priority")) { "high" -> Priority.HIGH; "low" -> Priority.LOW; else -> Priority.MEDIUM },
-                category = o.optString("category", "note"),
-                dueDate = dueDate, dueTime = dueTime, durationMinutes = duration,
-                tags = tags, wantsCalendar = wantsCal,
-                state = ProcessState.PROCESSED, error = null,
-                suggestedFolder = suggested,
-                links = (note.links + links).distinct(),
+            title = o.optString("title"),
+            body = o.optString("body"),
+            priority = when (o.optString("priority")) { "high" -> Priority.HIGH; "low" -> Priority.LOW; else -> Priority.MEDIUM },
+            category = o.optString("category", "note"),
+            dueDate = dueDate, dueTime = dueTime, durationMinutes = duration,
+            tags = tags, wantsCalendar = wantsCal,
+            state = ProcessState.PROCESSED, error = null,
+            suggestedFolder = suggested,
+            links = (note.links + links).distinct(),
+        )
+    }
+
+    /**
+     * The weekly folder tidy: spots folders that mean the same thing or overlap so much they
+     * should be one. Nothing moves here; the caller shows the suggestions for the user to accept.
+     */
+    fun suggestFolderMerges(folders: List<FolderInfo>): List<FolderMerge> {
+        val item = objectSchema(mapOf(
+            "into" to mapOf("type" to "string", "description" to "The existing folder to keep (exact name). Usually the clearer name or the one with more notes."),
+            "from" to mapOf("type" to "array", "items" to mapOf("type" to "string"), "description" to "Existing folders (exact names) whose notes should move into 'into'."),
+            "why" to mapOf("type" to "string", "description" to "One short plain sentence, under 12 words, on why these belong together."),
+        ))
+        val schema = format(objectSchema(mapOf(
+            "merges" to mapOf("type" to "array", "items" to item, "description" to "Empty when the folders are already tidy."),
+        )))
+        val listing = folders.joinToString("\n") { f ->
+            "- ${f.name} (${f.count} notes)" + if (f.examples.isEmpty()) "" else ": " + f.examples.joinToString("; ") { "\"$it\"" }
+        }
+        val params = MessageCreateParams.builder()
+            .model(model)
+            .maxTokens(3000L)
+            .system(
+                "You keep a person's note folders tidy. Find folders that are duplicates or near-duplicates (e.g. 'Work' and " +
+                    "'Job Stuff', 'Recipes' and 'Cooking'), or a tiny folder that clearly belongs inside a bigger one on the same topic. " +
+                    "Suggest merging only those. Do not merge folders that are merely loosely related, and suggest nothing when the " +
+                    "folders are already distinct. Use exact folder names from the list."
             )
+            .addUserMessage("Folders, with a few of their newest notes:\n$listing")
+            .build()
+        val o = JSONObject(call { effort -> params.toBuilder().outputConfig(outputConfig(schema, effort)).build() })
+        val arr = o.optJSONArray("merges") ?: return emptyList()
+        val raw = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map { m ->
+            val from = m.optJSONArray("from")
+            FolderMerge(
+                into = m.optString("into"),
+                from = if (from == null) emptyList() else (0 until from.length()).map { from.optString(it) },
+                why = m.optString("why"),
+            )
+        }
+        return Filing.validMerges(raw, folders.map { it.name })
     }
 
     /** What "Add to this idea" decided: fold the new words into the note, or keep them as their own note. */

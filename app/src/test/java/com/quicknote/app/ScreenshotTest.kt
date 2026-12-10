@@ -78,6 +78,7 @@ class ScreenshotTest {
         ctx.getSharedPreferences("quicknote", Context.MODE_PRIVATE).edit()
             .putString("api_key", if (key) "sk-ant-demo" else "")
             .putBoolean("auto_calendar", false)
+            .putBoolean("weekly_tidy", false)
             .putString("folders", JSONArray(listOf("Work", "Home", "App ideas")).toString())
             .putString("folder_styles", """{"app ideas":{"color":4,"emoji":"💡"},"work":{"color":1,"emoji":null}}""")
             .putString("recent_searches", JSONArray(listOf("passport", "#widget")).toString())
@@ -270,6 +271,23 @@ class ScreenshotTest {
         compose.mainClock.autoAdvance = false
         scenario.onActivity { it.pageRequest.value = "4" }
         shotWithoutIdle("17_note_page")
+    }
+
+    /** The weekly folder tidy: look-alike folders, each ticked off before anything moves. */
+    @Test fun folder_tidy() {
+        seed()
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        scenario.onActivity {
+            androidx.lifecycle.ViewModelProvider(it)[NotesViewModel::class.java].previewTidy(listOf(
+                FolderMerge("Travel", listOf("Trips", "Japan 2027"), "All about planning trips"),
+                FolderMerge("App ideas", listOf("QuickNote"), "Both hold ideas for this app"),
+            ))
+        }
+        compose.mainClock.advanceTimeBy(1000)
+        shot("26_folder_tidy")
     }
 
     /** Pick for me: one thing, full screen, with an optional timer. */
