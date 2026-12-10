@@ -51,7 +51,7 @@ import java.time.temporal.TemporalAdjusters
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun FolderSheet(
+fun FolderSidebar(
     folders: List<String>,
     counts: Map<String, Int>,
     unfiled: Int,
@@ -62,11 +62,10 @@ fun FolderSheet(
     onNew: () -> Unit,
     onOrganize: () -> Unit,
     onManage: () -> Unit,
-    onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = scheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
+    run {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(top = 16.dp, bottom = 16.dp)) {
             Text("Folders", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
             FolderOption(rememberVectorPainter(Icons.Default.Home), "All notes", total, selected == FolderFilter.All) { onSelect(FolderFilter.All) }
             if (folders.isNotEmpty()) {
@@ -105,7 +104,7 @@ private fun FolderOption(
         if (selected) scheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent, label = "folderBg")
     Row(
         Modifier.fillMaxWidth().height(52.dp).clip(MaterialTheme.shapes.medium).background(bg)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClick?.let { "Rename or delete" })
+            .combinedClickable(onClick = onClick, onClickLabel = "Show $label", onLongClick = onLongClick, onLongClickLabel = onLongClick?.let { "Rename or delete" })
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

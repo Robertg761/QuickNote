@@ -48,6 +48,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     /** The note whose full page is open, or null. Kept here so it survives a rotation or a theme change. */
     val pageRequest = androidx.compose.runtime.mutableStateOf<String?>(null)
+    /** A note to show where it was filed: the home screen opens its folder and brings it into view. */
+    val showInFolderRequest = androidx.compose.runtime.mutableStateOf<String?>(null)
 
     /** Counts up each time the Now list is emptied, to play the "all clear" moment once. */
     private val _allClear = MutableStateFlow(0)
@@ -953,6 +955,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             if (!at.isAfter(now)) return null
             return at.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         }
+
+        /** Inside a folder: everything, the newest first, with finished things at the end. */
+        fun newestFirst(list: List<Note>): List<Note> =
+            list.sortedWith(compareBy<Note> { it.done }.thenByDescending { it.createdAt })
 
         /** Open before done; high before low; dated items soonest first; then newest. */
         fun sorted(list: List<Note>): List<Note> = list.sortedWith(
