@@ -54,7 +54,7 @@ class ScreenshotTest {
                 body = "Summarize the release blockers for the team.", priority = Priority.HIGH, category = "task",
                 dueDate = d(0), dueTime = "16:00", calendarEventId = 42, folder = "Work", tags = listOf("team"), state = ProcessState.PROCESSED),
             Note(id = "4", createdAt = now - 6_000_000, rawText = "groceries", title = "Groceries",
-                body = "Oat milk, lemons, coffee beans, basil", priority = Priority.LOW, category = "shopping",
+                body = "For the weekend\n- Oat milk\n- [x] Lemons\n- Coffee beans\n- Basil", priority = Priority.LOW, category = "shopping",
                 dueDate = d(1), folder = "Home", links = listOf("2"), state = ProcessState.PROCESSED),
             Note(id = "5", createdAt = now - 5_000_000, rawText = "app idea", title = "Widget that shows today's notes",
                 body = "Home-screen widget with the next three things due.", priority = Priority.MEDIUM, category = "idea",
@@ -218,5 +218,19 @@ class ScreenshotTest {
     @Test fun first_run() {
         launch(key = false)
         shot("16_first_run")
+    }
+
+    /** A note's own page, here a list that can be ticked and added to. */
+    @Test fun note_page() {
+        launch()
+        compose.onNodeWithText("All").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        compose.onNodeWithText("Groceries").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Open").performClick()
+        shotWithoutIdle("17_note_page")
     }
 }

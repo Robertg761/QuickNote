@@ -548,9 +548,9 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                     interactionSource = interaction,
                     indication = ripple(),
                     onClick = { expanded = !expanded },
-                    onLongClick = { view.buzz(Buzz.HOLD); onEdit() },
+                    onLongClick = { view.buzz(Buzz.HOLD); (view.context as? MainActivity)?.pageRequest?.value = n.id },
                     onClickLabel = if (expanded) "Collapse" else "Show actions",
-                    onLongClickLabel = "Edit",
+                    onLongClickLabel = "Open",
                 )
                 .animateContentSize(Motion.size)
                 .padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
@@ -572,11 +572,21 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                         overflow = TextOverflow.Ellipsis,
                     )
                     val body = n.displayBody.trim()
+                    // Lines written as "- item" become a list that can be ticked right on the card.
+                    val listItems = remember(n.displayBody) { Checklist.items(n.displayBody) }
                     if (organizing && n.title.isBlank()) {
                         Spacer(Modifier.height(10.dp))
                         ShimmerBar(0.85f)
                         Spacer(Modifier.height(8.dp))
                         ShimmerBar(0.5f)
+                    } else if (listItems.size >= 2) {
+                        val prose = remember(n.displayBody) { Checklist.prose(n.displayBody) }
+                        if (prose.isNotEmpty() && prose != n.displayTitle.trim()) {
+                            Spacer(Modifier.height(3.dp))
+                            Text(prose, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        ChecklistRows(listItems, max = if (expanded) Int.MAX_VALUE else 4, onToggle = { view.buzz(Buzz.UNDONE); vm.toggleItem(n.id, it) })
                     } else if (body.isNotEmpty() && body != n.displayTitle.trim()) {
                         Spacer(Modifier.height(3.dp))
                         Text(
@@ -905,7 +915,7 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
         var more by rememberSaveable(n.id) { mutableStateOf(false) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             PillAction(painterResource(R.drawable.ic_mic), "Add to this", tint = cs.primary, onClick = { adding = true })
-            PillAction(rememberVectorPainter(Icons.Outlined.Edit), "Edit", onClick = onEdit)
+            PillAction(rememberVectorPainter(Icons.Outlined.Edit), "Open", onClick = { (ctx as? MainActivity)?.pageRequest?.value = n.id })
             PillAction(
                 rememberVectorPainter(Icons.Outlined.Notifications), if (n.hasUpcomingReminder) "Reminder" else "Remind",
                 tint = if (n.hasUpcomingReminder) cs.tertiary else cs.onSurfaceVariant,
@@ -951,6 +961,7 @@ private fun ExpandedPanel(n: Note, vm: NotesViewModel, onEdit: () -> Unit) {
                         tint = if (n.inShade) cs.primary else cs.onSurfaceVariant,
                         onClick = { vm.setInShade(n.id, !n.inShade) },
                     )
+                    PillAction(rememberVectorPainter(Icons.Outlined.Info), "Details", onClick = onEdit)
                     PillAction(painterResource(R.drawable.ic_folder), if (n.folder == null) "Folder" else "Move", onClick = { moving = true })
                     if (n.dueLocalDate != null) {
                         if (n.calendarEventId == null) {
@@ -998,7 +1009,7 @@ private fun PriorityChip(p: Priority, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PillAction(icon: Painter, label: String, onClick: () -> Unit, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+fun PillAction(icon: Painter, label: String, onClick: () -> Unit, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier

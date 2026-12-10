@@ -528,6 +528,18 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         mutate { list -> list.map { if (it.id == id) it.copy(reviewedAt = now) else it } }
     }
 
+    /** The note page's autosave: only the words change, everything else about the note is left alone. */
+    fun saveText(id: String, title: String, body: String) = viewModelScope.launch {
+        mutate { list -> list.map { if (it.id == id) it.copy(title = title, body = body) else it } }
+    }
+
+    /** Ticks or unticks one line of a list note. */
+    fun toggleItem(id: String, line: Int) = viewModelScope.launch {
+        mutate { list ->
+            list.map { if (it.id == id) it.copy(title = it.displayTitle, body = Checklist.toggle(it.displayBody, line)) else it }
+        }
+    }
+
     fun update(edited: Note) = viewModelScope.launch {
         mutate { list -> list.map { if (it.id == edited.id) edited else it } }
         Reminders.schedule(ctx, edited)

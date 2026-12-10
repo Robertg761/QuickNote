@@ -20,6 +20,8 @@ class MainActivity : ComponentActivity() {
     val startVoiceRequest = mutableStateOf(0)
     /** The note a tapped reminder was about; the home screen scrolls to it and opens it. */
     val openNoteRequest = mutableStateOf<String?>(null)
+    /** The note whose full page is open, or null. */
+    val pageRequest = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

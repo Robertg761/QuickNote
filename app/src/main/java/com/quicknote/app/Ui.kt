@@ -157,6 +157,25 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
             else HomeScreen(vm, activity, notes, onEdit = { editing = it }, onSettings = { showSettings = true })
         }
 
+        // A note's own page grows over the home screen.
+        val pageId by activity.pageRequest
+        AnimatedVisibility(
+            visible = pageId != null && !showSettings,
+            enter = scaleIn(Motion.soft(), initialScale = 0.92f) + fadeIn(tween(180)),
+            exit = scaleOut(tween(160), targetScale = 0.96f) + fadeOut(tween(140)),
+        ) {
+            var last by remember { mutableStateOf(pageId) }
+            if (pageId != null) last = pageId
+            last?.let { id ->
+                NotePage(
+                    noteId = id, vm = vm,
+                    onClose = { activity.pageRequest.value = null },
+                    onDetails = { editing = it },
+                    onOpen = { activity.pageRequest.value = it },
+                )
+            }
+        }
+
         val allClear by vm.allClear.collectAsStateWithLifecycle()
         AllClearMoment(allClear, Modifier.align(Alignment.Center))
 

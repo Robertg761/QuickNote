@@ -5,6 +5,10 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedTextField
@@ -153,15 +157,27 @@ private class WebLayout(
     val degree: Map<String, Int>,
 )
 
+/** How much of the screen's half-width and half-height the web may use (room is left for the title and the card). */
+private const val WEB_FILL_X = 0.84f
+private const val WEB_FILL_Y = 0.66f
+
+/** Better-connected notes get visibly bigger dots. */
+private fun webDotRadius(degree: Int): Float = 6f + min(degree, 8) * 1.7f
+
 /** A small force-directed layout: connected notes pull together, all notes push apart. */
-private fun layoutWeb(notes: List<Note>): WebLayout {
+/** With [focus], only that note and the notes directly connected to it are laid out: its own small web. */
+private fun layoutWeb(notes: List<Note>, focus: String? = null): WebLayout {
     val allEdges = NoteLinks(notes).edges()
     val degreeAll = HashMap<String, Int>()
     allEdges.forEach { e ->
         degreeAll[e.first] = (degreeAll[e.first] ?: 0) + 1
         degreeAll[e.second] = (degreeAll[e.second] ?: 0) + 1
     }
-    val keep = notes.filter { (degreeAll[it.id] ?: 0) > 0 }.sortedByDescending { degreeAll[it.id] ?: 0 }.take(MAX_WEB_NODES)
+    val around = focus?.let { f ->
+        allEdges.filter { it.first == f || it.second == f }.flatMap { listOf(it.first, it.second) }.toSet() + f
+    }
+    val keep = notes.filter { if (around != null) it.id in around else (degreeAll[it.id] ?: 0) > 0 }
+        .sortedByDescending { degreeAll[it.id] ?: 0 }.take(MAX_WEB_NODES)
     val count = keep.size
     if (count == 0) return WebLayout(emptyList(), emptyMap(), emptyList(), emptyMap())
     val idx = HashMap<String, Int>()
@@ -218,21 +234,25 @@ private fun layoutWeb(notes: List<Note>): WebLayout {
         }
         temp *= 0.985f
     }
-    var m = 0.001f
-    for (i in 0 until count) m = max(m, max(kotlin.math.abs(x[i]), kotlin.math.abs(y[i])))
+    // Stretch each direction on its own, so the web fills a tall phone screen instead of a square in its middle.
+    var mx = 0.001f
+    var my = 0.001f
+    for (i in 0 until count) { mx = max(mx, kotlin.math.abs(x[i])); my = max(my, kotlin.math.abs(y[i])) }
     val pos = HashMap<String, Offset>()
-    keep.forEachIndexed { i, note -> pos[note.id] = Offset(x[i] / m, y[i] / m) }
+    keep.forEachIndexed { i, note -> pos[note.id] = Offset(x[i] / mx, y[i] / my) }
     return WebLayout(keep, pos, edges, degree)
 }
 
 @Composable
-fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) {
+fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit, focusId: String? = null) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val scheme = MaterialTheme.colorScheme
-        val layout = remember(notes) { layoutWeb(notes) }
+        // The note whose own small web is showing, or null for the whole web.
+        var focus by remember { mutableStateOf(focusId) }
+        val layout = remember(notes, focus) { layoutWeb(notes, focus) }
         var scale by remember { mutableFloatStateOf(1f) }
         var pan by remember { mutableStateOf(Offset.Zero) }
-        var selected by remember { mutableStateOf<String?>(null) }
+        var selected by remember { mutableStateOf(focusId) }
         var box by remember { mutableStateOf(IntSize.Zero) }
         val measurer = rememberTextMeasurer()
         val labelStyle = MaterialTheme.typography.labelSmall.copy(color = scheme.onSurface)
@@ -276,12 +296,13 @@ fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) 
                             .pointerInput(layout) {
                                 detectTapGestures { tap ->
                                     val c = Offset(box.width / 2f, box.height / 2f) + pan
-                                    val r = min(box.width, box.height) / 2f * 0.8f * scale
+                                    val rx = box.width / 2f * WEB_FILL_X * scale
+                                    val ry = box.height / 2f * WEB_FILL_Y * scale
                                     var best: String? = null
                                     var bestDist = 36.dp.toPx()
                                     for (n in layout.nodes) {
                                         val p = layout.pos[n.id] ?: continue
-                                        val d = (c + p * r - tap).getDistance()
+                                        val d = (Offset(c.x + p.x * rx, c.y + p.y * ry) - tap).getDistance()
                                         if (d < bestDist) { bestDist = d; best = n.id }
                                     }
                                     selected = best
@@ -289,7 +310,9 @@ fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) 
                             },
                     ) {
                         val c = center + pan
-                        val r = min(size.width, size.height) / 2f * 0.8f * scale
+                        val rx = size.width / 2f * WEB_FILL_X * scale
+                        val ry = size.height / 2f * WEB_FILL_Y * scale
+                        fun at(p: Offset) = Offset(c.x + p.x * rx, c.y + p.y * ry)
                         val sel = selected
                         for (e in layout.edges) {
                             val a = layout.pos[e.first] ?: continue
@@ -302,15 +325,19 @@ fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) 
                                     e.third -> primary.copy(alpha = if (dim) 0.15f else 0.5f)
                                     else -> outline.copy(alpha = if (dim) 0.12f else 0.45f)
                                 },
-                                start = c + a * r, end = c + b * r,
+                                start = at(a), end = at(b),
                                 strokeWidth = (if (touches) 2.dp else if (e.third) 1.5.dp else 1.dp).toPx(),
                             )
                         }
-                        val showAllLabels = layout.nodes.size <= 24 || scale >= 1.6f
+                        // Dots first, then labels: a label is only drawn where it covers no other label,
+                        // best-connected notes first, so names never pile on top of each other.
+                        val placed = ArrayList<androidx.compose.ui.geometry.Rect>()
+                        val order = layout.nodes.sortedByDescending { n ->
+                            (if (n.id == sel) 1000 else 0) + (if (n.id in neighbours) 500 else 0) + (layout.degree[n.id] ?: 0)
+                        }
                         for (n in layout.nodes) {
-                            val p = c + (layout.pos[n.id] ?: continue) * r
-                            val deg = layout.degree[n.id] ?: 1
-                            val radius = (6f + min(deg, 6) * 1.3f).dp.toPx()
+                            val p = at(layout.pos[n.id] ?: continue)
+                            val radius = webDotRadius(layout.degree[n.id] ?: 1).dp.toPx()
                             val isSel = n.id == sel
                             val near = isSel || n.id in neighbours
                             val base = n.folder?.let { folderColorOf(it, folderStyles) } ?: outline
@@ -318,17 +345,25 @@ fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) 
                             drawCircle(surface, radius + 2.dp.toPx(), p)
                             drawCircle(color, radius, p)
                             if (isSel) drawCircle(primary, radius + 5.dp.toPx(), p, style = Stroke(2.dp.toPx()))
-                            if (showAllLabels || near) {
-                                val label = labels[n.id] ?: continue
-                                drawText(label, topLeft = Offset(p.x - label.size.width / 2f, p.y + radius + 4.dp.toPx()))
-                            }
+                        }
+                        for (n in order) {
+                            val p = at(layout.pos[n.id] ?: continue)
+                            val radius = webDotRadius(layout.degree[n.id] ?: 1).dp.toPx()
+                            val label = labels[n.id] ?: continue
+                            val topLeft = Offset(p.x - label.size.width / 2f, p.y + radius + 4.dp.toPx())
+                            val rect = androidx.compose.ui.geometry.Rect(topLeft, androidx.compose.ui.geometry.Size(label.size.width.toFloat(), label.size.height.toFloat())).inflate(3.dp.toPx())
+                            val must = n.id == sel
+                            if (!must && placed.any { it.overlaps(rect) }) continue
+                            if (sel != null && n.id != sel && n.id !in neighbours && layout.nodes.size > 12) continue
+                            placed.add(rect)
+                            drawText(label, topLeft = topLeft)
                         }
                     }
                 }
 
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Idea web", style = MaterialTheme.typography.titleLarge)
+                        Text(if (focus != null) "Around this note" else "Idea web", style = MaterialTheme.typography.titleLarge)
                         if (layout.nodes.isNotEmpty()) {
                             Text(
                                 "${layout.nodes.size} notes  ·  ${layout.edges.size} connections  ·  tap a dot",
@@ -336,10 +371,35 @@ fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) 
                             )
                         }
                     }
+                    if (focus != null) TextButton(onClick = { focus = null; scale = 1f; pan = Offset.Zero }) { Text("Whole web") }
                     IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Close") }
                 }
 
                 val note = layout.nodes.firstOrNull { it.id == selected }
+                if (note == null && layout.nodes.isNotEmpty()) {
+                    // The colour key: which folder each colour stands for.
+                    val folderStyles = LocalFolderStyles.current
+                    val inWeb = remember(layout) { layout.nodes.mapNotNull { it.folder }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() } }
+                    val unfiled = remember(layout) { layout.nodes.any { it.folder == null } }
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        inWeb.forEach { f ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(10.dp).clip(CircleShape).background(folderColorOf(f, folderStyles)))
+                                Spacer(Modifier.width(6.dp))
+                                Text(f, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
+                            }
+                        }
+                        if (unfiled) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(scheme.outline))
+                            Spacer(Modifier.width(6.dp))
+                            Text("No folder", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                }
                 if (note != null) {
                     Surface(
                         shape = MaterialTheme.shapes.large, color = scheme.surfaceContainerLowest, shadowElevation = 8.dp,
@@ -358,6 +418,7 @@ fun IdeaWeb(notes: List<Note>, onOpen: (String) -> Unit, onDismiss: () -> Unit) 
                                     listOfNotNull("${neighbours.size} connection${if (neighbours.size == 1) "" else "s"}", note.folder).joinToString("  ·  "),
                                     style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f),
                                 )
+                                if (focus != note.id && neighbours.isNotEmpty()) TextButton(onClick = { focus = note.id; scale = 1f; pan = Offset.Zero }) { Text("Its web") }
                                 Spacer(Modifier.width(8.dp))
                                 Button(onClick = { onOpen(note.id) }, shape = CircleShape) { Text("Open note") }
                             }
