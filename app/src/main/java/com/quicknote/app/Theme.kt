@@ -176,6 +176,7 @@ object Appearance {
     fun load(p: Prefs) {
         mode = runCatching { ThemeMode.valueOf(p.themeMode) }.getOrDefault(ThemeMode.SYSTEM)
         dynamicColor = p.dynamicColor
+        Motion.reduced = p.reduceMotion
         loaded = true
     }
 }

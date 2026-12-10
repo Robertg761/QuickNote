@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -36,7 +38,6 @@ import com.quicknote.app.update.AppUpdater
 fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val p = vm.prefs
-    val firstRun = remember { p.apiKey.isBlank() }
     var key by remember { mutableStateOf(p.apiKey) }
     var showKey by remember { mutableStateOf(false) }
     var model by remember { mutableStateOf(p.model) }
@@ -59,15 +60,21 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
         calendars = CalendarHelper.listWritableCalendars(ctx)
     }
 
-    fun save() {
+    // Every change is kept the moment it is made; there is nothing to remember to save.
+    fun keep() {
         p.apiKey = key; p.model = model; p.autoCalendar = autoCal; p.autoFolder = autoFolder; p.calendarContext = calCtx
         p.autoStartVoice = autoVoice; p.autoSaveVoice = autoSave; p.calendarId = calId
         p.autoReminder = autoRemind; p.morningNudge = nudge; p.morningMinutes = nudgeMinutes
-        Reminders.scheduleMorning(ctx, p)
         p.themeMode = Appearance.mode.name; p.dynamicColor = Appearance.dynamicColor
-        onDone()
+        p.reduceMotion = Motion.reduced
     }
-    BackHandler { save() }
+    LaunchedEffect(
+        key, model, autoCal, autoFolder, calCtx, autoVoice, autoSave, calId, autoRemind, nudge, nudgeMinutes,
+        Appearance.mode, Appearance.dynamicColor, Motion.reduced,
+    ) { keep() }
+    LaunchedEffect(nudge, nudgeMinutes) { Reminders.scheduleMorning(ctx, p) }
+    fun leave() { keep(); onDone() }
+    BackHandler { leave() }
     if (pickNudgeTime) NudgeTimeDialog(nudgeMinutes, onPick = { nudgeMinutes = it; pickNudgeTime = false }, onDismiss = { pickNudgeTime = false })
 
     val scheme = MaterialTheme.colorScheme
@@ -77,58 +84,47 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
             Modifier.fillMaxWidth().statusBarsPadding().height(60.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (!firstRun) IconButton(onClick = { save() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            IconButton(onClick = { leave() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { save() }) { Text(if (firstRun) "Skip for now" else "Done", style = MaterialTheme.typography.labelLarge) }
+            Text(
+                "Changes save by themselves", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 16.dp),
+            )
         }
 
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         ) {
-            if (firstRun) WelcomeHero() else {
-                Text("Settings", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp))
-            }
+            Text("Settings", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
 
-            // --- Claude ---
-            SectionHeader("Claude")
+            // --- Capture ---
+            SectionHeader("Capture")
             SettingsGroup {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    RowLabel(painterResource(R.drawable.shell_key), "Anthropic API key", if (key.isBlank()) "Needed to organize notes" else "Stored only on this phone")
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        key, { key = it }, singleLine = true,
-                        placeholder = { Text("sk-ant-…") },
-                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = { if (key.isNotEmpty()) TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") } },
-                        shape = MaterialTheme.shapes.medium,
-                        colors = fieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        "Create one at console.anthropic.com → API Keys.",
-                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp, top = 8.dp),
-                    )
-                }
+                SwitchRow("Listen on open", autoVoice, icon = painterResource(R.drawable.ic_mic), subtitle = "Start listening as soon as the app opens") { autoVoice = it }
                 GroupDivider()
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    RowLabel(painterResource(R.drawable.shell_chip), "Model", "Default ${Prefs.DEFAULT_MODEL}: fast and cheap, fractions of a cent per note")
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        model, { model = it }, singleLine = true,
-                        shape = MaterialTheme.shapes.medium, colors = fieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                SwitchRow("Save when I tap stop", autoSave, icon = rememberVectorPainter(Icons.Default.Check), subtitle = "Voice keeps listening through pauses; tapping stop saves the note") { autoSave = it }
             }
 
-            Spacer(Modifier.height(12.dp))
+            // --- Reminders ---
+            SectionHeader("Reminders")
             SettingsGroup {
                 SwitchRow(
-                    "File notes into folders automatically", autoFolder,
-                    icon = painterResource(R.drawable.ic_folder),
-                    subtitle = "Claude puts each new note in a folder, creating new folders when needed",
-                ) { autoFolder = it }
+                    "Remind me automatically", autoRemind, icon = rememberVectorPainter(Icons.Default.Notifications),
+                    subtitle = "A note with a date or time gets its reminder by itself",
+                ) { autoRemind = it }
+                GroupDivider()
+                SwitchRow(
+                    "Morning nudge", nudge, icon = painterResource(R.drawable.shell_clock),
+                    subtitle = "One notification with what's due today. Silent on empty days",
+                ) { nudge = it }
+                if (nudge) {
+                    GroupDivider()
+                    val label = java.time.LocalTime.of(nudgeMinutes / 60, nudgeMinutes % 60)
+                        .format(java.time.format.DateTimeFormatter.ofPattern(if (android.text.format.DateFormat.is24HourFormat(ctx)) "HH:mm" else "h:mm a"))
+                    SettingsRow(icon = null, title = "Nudge time", subtitle = null, onClick = { pickNudgeTime = true }) {
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+                    }
+                }
             }
 
             // --- Calendar ---
@@ -182,36 +178,6 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                 SwitchRow("Share my week with Claude", calCtx, subtitle = "Claude sees the next 7 days, so \"after my meeting\" just works") { calCtx = it }
             }
 
-            // --- Capture ---
-            SectionHeader("Capture")
-            SettingsGroup {
-                SwitchRow("Listen on open", autoVoice, icon = painterResource(R.drawable.ic_mic), subtitle = "Start listening as soon as the app opens") { autoVoice = it }
-                GroupDivider()
-                SwitchRow("Save when I tap stop", autoSave, icon = rememberVectorPainter(Icons.Default.Check), subtitle = "Voice keeps listening through pauses; tapping stop saves the note") { autoSave = it }
-            }
-
-            // --- Reminders ---
-            SectionHeader("Reminders")
-            SettingsGroup {
-                SwitchRow(
-                    "Remind me automatically", autoRemind, icon = rememberVectorPainter(Icons.Default.Notifications),
-                    subtitle = "A note with a date or time gets its reminder by itself",
-                ) { autoRemind = it }
-                GroupDivider()
-                SwitchRow(
-                    "Morning nudge", nudge, icon = painterResource(R.drawable.shell_clock),
-                    subtitle = "One notification with what's due today. Silent on empty days",
-                ) { nudge = it }
-                if (nudge) {
-                    GroupDivider()
-                    val label = java.time.LocalTime.of(nudgeMinutes / 60, nudgeMinutes % 60)
-                        .format(java.time.format.DateTimeFormatter.ofPattern(if (android.text.format.DateFormat.is24HourFormat(ctx)) "HH:mm" else "h:mm a"))
-                    SettingsRow(icon = null, title = "Nudge time", subtitle = null, onClick = { pickNudgeTime = true }) {
-                        Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
-                    }
-                }
-            }
-
             // --- Appearance ---
             SectionHeader("Appearance")
             SettingsGroup {
@@ -227,6 +193,14 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                         subtitle = "Use your phone's Material You palette instead of QuickNote indigo",
                     ) { Appearance.dynamicColor = it }
                 }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SettingsGroup {
+                SwitchRow(
+                    "Reduce motion", Motion.reduced, icon = painterResource(R.drawable.shell_sparkle),
+                    subtitle = "Things appear in place instead of sliding, growing or bouncing",
+                ) { Motion.reduced = it }
             }
 
             // --- Your notes: the housekeeping that used to crowd the home screen's menu ---
@@ -265,6 +239,61 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                 }
             }
 
+            // --- Claude connection: optional, so it sits below everything you use day to day ---
+            SectionHeader("Claude connection")
+            SettingsGroup {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    RowLabel(
+                        painterResource(R.drawable.shell_key), "Anthropic API key",
+                        if (key.isBlank()) "Optional. With a key, Claude tidies and files each note" else "Connected. Stored only on this phone",
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        key, { key = it }, singleLine = true,
+                        placeholder = { Text("sk-ant-…") },
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = { if (key.isNotEmpty()) TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") } },
+                        shape = MaterialTheme.shapes.medium,
+                        colors = fieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Without a key your notes are still saved exactly as you write them. To get one, open console.anthropic.com, choose API Keys and create a key for one workspace.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+                    )
+                }
+                GroupDivider()
+                Column(Modifier.padding(top = 14.dp, bottom = 6.dp)) {
+                    Box(Modifier.padding(horizontal = 16.dp)) { RowLabel(painterResource(R.drawable.shell_chip), "How carefully Claude tidies", null) }
+                    Spacer(Modifier.height(6.dp))
+                    val choices = buildList {
+                        addAll(MODEL_CHOICES)
+                        if (MODEL_CHOICES.none { it.id == model }) add(ModelChoice(model, "Custom", model))
+                    }
+                    choices.forEach { c ->
+                        Row(
+                            Modifier.fillMaxWidth().selectable(selected = c.id == model, role = Role.RadioButton) { model = c.id }
+                                .padding(start = 16.dp, end = 16.dp).heightIn(min = 56.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = c.id == model, onClick = null)
+                            Spacer(Modifier.width(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(c.name, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                                Text(c.about, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                GroupDivider()
+                SwitchRow(
+                    "File notes into folders automatically", autoFolder,
+                    icon = painterResource(R.drawable.ic_folder),
+                    subtitle = "Claude puts each new note in a folder, creating new folders when needed",
+                ) { autoFolder = it }
+            }
+
             // --- App updates ---
             val updater = remember { AppUpdater.get(ctx) }
             val updates by updater.state.collectAsStateWithLifecycle()
@@ -300,17 +329,8 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
             Text(
                 "Tip: long-press the app icon for a \"Voice note\" shortcut, or share text from any app to QuickNote.",
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 20.dp, bottom = 24.dp),
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 20.dp, bottom = 24.dp).navigationBarsPadding(),
             )
-        }
-
-        // Sticky primary action
-        Surface(color = scheme.background) {
-            Button(
-                onClick = { save() },
-                shape = CircleShape,
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp).height(52.dp),
-            ) { Text(if (firstRun) "Get started" else "Save", style = MaterialTheme.typography.titleSmall) }
         }
     }
 }
@@ -331,43 +351,6 @@ private fun NudgeTimeDialog(minutes: Int, onPick: (Int) -> Unit, onDismiss: () -
         confirmButton = { TextButton(onClick = { onPick(state.hour * 60 + state.minute) }) { Text("Set") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-@Composable
-private fun WelcomeHero() {
-    val dark = isAppInDarkTheme()
-    val gradient = Brush.linearGradient(
-        if (dark) listOf(Color(0xFF2B2A6B), Color(0xFF1B1A44)) else listOf(Color(0xFF3D3A9E), Color(0xFF2B2A6B)),
-    )
-    Box(Modifier.fillMaxWidth().padding(top = 4.dp).clip(MaterialTheme.shapes.extraLarge).background(gradient)) {
-        Column(Modifier.padding(24.dp)) {
-            Box(
-                Modifier.size(52.dp).clip(MaterialTheme.shapes.medium).background(Color.White.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center,
-            ) { Icon(painterResource(R.drawable.shell_sparkle), null, tint = SparkColor, modifier = Modifier.size(30.dp)) }
-            Spacer(Modifier.height(20.dp))
-            Text("Welcome to QuickNote", style = MaterialTheme.typography.headlineMedium, color = Color.White)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Say or type a thought and it's saved instantly. Claude tidies it up, sets a priority and puts dated things on your calendar.",
-                style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.78f),
-            )
-            Spacer(Modifier.height(20.dp))
-            listOf("Paste your Anthropic API key below", "Allow calendar access (optional)", "Start talking").forEachIndexed { i, s ->
-                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(24.dp).clip(CircleShape).background(if (i == 0) SparkColor else Color.White.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = if (i == 0) Color(0xFF2B2A6B) else Color.White)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text(s, style = MaterialTheme.typography.bodyMedium, color = Color.White)
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(4.dp))
 }
 
 @Composable
@@ -477,3 +460,12 @@ fun SwitchRow(label: String, checked: Boolean, subtitle: String? = null, icon: P
         )
     }
 }
+
+/** The model behind tidying, offered as a plain choice instead of an id to type. */
+data class ModelChoice(val id: String, val name: String, val about: String)
+
+val MODEL_CHOICES = listOf(
+    ModelChoice("claude-haiku-5-5", "Quick", "Fastest and cheapest: fractions of a cent per note"),
+    ModelChoice("claude-sonnet-5-5", "Balanced", "A little slower, better with long or messy notes"),
+    ModelChoice("claude-opus-5-5", "Most careful", "Slowest and costs the most per note"),
+)

@@ -46,6 +46,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     /** Deleted notes, newest first. They are removed for good after [TRASH_DAYS] days. */
     val trash: StateFlow<List<Note>> = _notes.map { l -> l.filter { it.inTrash }.sortedByDescending { it.deletedAt } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    /** Counts up each time the Now list is emptied, to play the "all clear" moment once. */
+    private val _allClear = MutableStateFlow(0)
+    val allClear: StateFlow<Int> = _allClear
+
     private val active: List<Note> get() = _notes.value.filter { !it.inTrash }
 
     private fun purgeOldTrash(list: List<Note>): List<Note> {
@@ -255,14 +259,36 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun get(id: String) = _notes.value.firstOrNull { it.id == id }
 
-    fun addNote(text: String) {
+    /**
+     * Saves a new note. [spotted] is the date the capture bar showed as understood: the note has it
+     * (and its reminder) from the first moment, with or without Claude.
+     */
+    fun addNote(text: String, spotted: DateSpotter.Spotted? = null) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
-        val note = FolderRules.apply(Note(rawText = trimmed), _rules.value)
+        var note = FolderRules.apply(Note(rawText = trimmed, dueDate = spotted?.dueDate, dueTime = spotted?.dueTime), _rules.value)
+        if (spotted != null && prefs.autoReminder) note = note.copy(reminderAt = autoReminderAt(note))
         viewModelScope.launch {
             mutate { listOf(note) + it }
+            if (note.hasUpcomingReminder) Reminders.schedule(ctx, note)
             process(note.id)
         }
+    }
+
+    /** What automatic filing just did to a note, so it can be shown and taken back. */
+    data class Receipt(val noteId: String, val text: String, val filed: Boolean, val reminded: Boolean)
+    @Volatile var lastReceipt: Receipt? = null
+        private set
+
+    /** Takes back what the receipt describes: the note leaves the folder and loses the reminder it was given. */
+    fun undoReceipt(r: Receipt) = viewModelScope.launch {
+        mutate { list ->
+            list.map {
+                if (it.id != r.noteId) it
+                else it.copy(folder = if (r.filed) null else it.folder, reminderAt = if (r.reminded) null else it.reminderAt)
+            }
+        }
+        if (r.reminded) Reminders.cancel(ctx, r.noteId)
     }
 
     /**
@@ -342,7 +368,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun process(id: String, force: Boolean = false) {
         val key = prefs.apiKey
         if (key.isBlank()) {
-            mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.PENDING, error = "Add your Claude API key in Settings to organize notes.") else it } }
+            // Not an error: the note is kept exactly as written and tidied later if Claude is ever connected.
+            if (get(id)?.error != NO_KEY) mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.PENDING, error = NO_KEY) else it } }
             return
         }
         synchronized(inFlight) { if (!inFlight.add(id)) return }
@@ -355,6 +382,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                     CalendarHelper.describe(CalendarHelper.eventsBetween(ctx, today, today.plusDays(7)))
                 } else null
                 ClaudeOrganizer(key, prefs.model).organize(note, events, allFolders(active), NoteLinks(active).candidates(note))
+            }.let { o ->
+                // A date the capture bar already showed is kept unless Claude read a different one.
+                if (o.dueDate == null && note.dueDate != null) o.copy(dueDate = note.dueDate, dueTime = note.dueTime) else o
             }
             var final = organized
             if (prefs.autoCalendar && organized.wantsCalendar && organized.calendarEventId == null) {
@@ -376,12 +406,16 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 else -> null
             }
             // A note with a date gets its reminder without anyone having to remember to set one.
-            val autoAt = if (prefs.autoReminder && current?.reminderAt == null && current?.done != true) autoReminderAt(final) else null
+            // A reminder given at capture follows the date if Claude corrected it; one the user set is left alone.
+            val wasAuto = current?.reminderAt != null && current.reminderAt == autoReminderAt(current)
+            val autoAt = if (prefs.autoReminder && (current?.reminderAt == null || wasAuto) && current?.done != true) autoReminderAt(final) else null
             mutate { list ->
                 list.map {
                     // Keep what the user set while Claude was working (done, reminder, trash).
                     if (it.id == id) final.copy(
-                        done = it.done, folder = it.folder ?: autoFolder, reminderAt = it.reminderAt ?: autoAt,
+                        done = it.done, folder = it.folder ?: autoFolder,
+                        reminderAt = if (wasAuto && it.reminderAt == current?.reminderAt) autoAt else it.reminderAt ?: autoAt,
+                        pinned = it.pinned, inShade = it.inShade,
                         deletedAt = it.deletedAt, suggestedFolder = null,
                     ) else it
                 }
@@ -394,7 +428,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 if (filed) "Filed in $autoFolder" else null,
                 if (reminded) (if (filed) "reminder " else "Reminder set for ") + reminderLabel(autoAt!!) else null,
             )
-            if (parts.isNotEmpty()) _message.value = parts.joinToString(" · ")
+            if (parts.isNotEmpty()) {
+                lastReceipt = Receipt(id, parts.joinToString(" · "), filed = filed, reminded = reminded)
+                _message.value = RECEIPT
+            }
         } catch (e: OrganizerException) {
             mutate { list -> list.map { if (it.id == id) it.copy(state = ProcessState.FAILED, error = e.message) else it } }
         } catch (e: Exception) {
@@ -418,7 +455,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val n = get(id) ?: return@launch
         Reminders.schedule(ctx, n) // cancels when done, re-arms when reopened
         // A small pat on the back when the last thing on the Now list is finished.
-        if (n.done && hadNow && pickNow(active).isEmpty()) _message.value = "That's everything for now. Nice work."
+        if (n.done && hadNow && pickNow(active).isEmpty()) {
+            _allClear.value += 1
+            _message.value = "That's everything for now. Nice work."
+        }
     }
 
     /** Gives a note a fresh date ([days] from today, same time of day) and a matching reminder. */
@@ -617,6 +657,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         const val SWEEP_AFTER_DAYS = 14
         const val NOW_MAX = 3
         /** A message that starts with this is "note pinned"; the note's id follows. */
+        /** Marks a note that is waiting only because no Claude key is set (also the old wording, so older notes match). */
+        const val NO_KEY = "Add your Claude API key in Settings to organize notes."
+        const val RECEIPT = "RECEIPT"
         const val PINNED_MESSAGE = "PINNED:"
         /** A message asking the screen to request the notification permission. */
         const val ASK_NOTIFICATIONS = "ASK_NOTIFICATIONS"

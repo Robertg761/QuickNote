@@ -38,7 +38,7 @@ class ScreenshotTest {
 
     private val ctx: Context get() = ApplicationProvider.getApplicationContext()
 
-    private fun seed(dark: Boolean = false) {
+    private fun seed(dark: Boolean = false, key: Boolean = true) {
         val today = LocalDate.now()
         fun d(days: Long) = today.plusDays(days).toString()
         val inTwoHours = LocalDateTime.now().plusHours(2).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -71,7 +71,7 @@ class ScreenshotTest {
         )
         File(ctx.filesDir, "notes.json").writeText(JSONArray().apply { notes.forEach { put(it.toJson()) } }.toString())
         ctx.getSharedPreferences("quicknote", Context.MODE_PRIVATE).edit()
-            .putString("api_key", "sk-ant-demo")
+            .putString("api_key", if (key) "sk-ant-demo" else "")
             .putBoolean("auto_calendar", false)
             .putString("folders", JSONArray(listOf("Work", "Home", "App ideas")).toString())
             .putString("folder_styles", """{"app ideas":{"color":4,"emoji":"💡"},"work":{"color":1,"emoji":null}}""")
@@ -81,8 +81,8 @@ class ScreenshotTest {
         Appearance.loaded = false
     }
 
-    private fun launch(dark: Boolean = false) {
-        seed(dark)
+    private fun launch(dark: Boolean = false, key: Boolean = true) {
+        seed(dark, key)
         ActivityScenario.launch(MainActivity::class.java)
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1500)
@@ -212,5 +212,11 @@ class ScreenshotTest {
         compose.onNodeWithText("Settings").performClick()
         compose.mainClock.advanceTimeBy(1000)
         shot("7_settings_dark")
+    }
+
+    /** Day one, before any Claude key: the app opens on capture with a closable offer, not a setup wall. */
+    @Test fun first_run() {
+        launch(key = false)
+        shot("16_first_run")
     }
 }

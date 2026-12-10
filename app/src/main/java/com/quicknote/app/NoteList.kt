@@ -106,9 +106,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -160,7 +159,7 @@ private fun sectionOf(n: Note, today: LocalDate): Section {
     if (n.done) return Section.DONE
     if (n.pinned) return Section.PINNED
     // Brand-new captures that Claude hasn't organized yet (re-runs of organized notes stay put).
-    if (n.state != ProcessState.PROCESSED && n.title.isBlank()) return Section.INBOX
+    if (n.state != ProcessState.PROCESSED && n.title.isBlank() && n.error != NotesViewModel.NO_KEY) return Section.INBOX
     // Past its time today, or a reminder that went off and was never answered.
     if (n.isLate()) return Section.OVERDUE
     val d = n.dueLocalDate
@@ -414,7 +413,7 @@ private fun EmptyState(title: String, body: String, modifier: Modifier = Modifie
 
 @Composable
 private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder: Boolean, modifier: Modifier = Modifier, openNow: Boolean = false) {
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     // Swiping left offers a new day instead of deleting: a slip of the thumb never loses a note.
     var moving by remember { mutableStateOf(false) }
     if (moving) {
@@ -430,12 +429,12 @@ private fun SwipeableNote(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showF
         confirmValueChange = { value ->
             when (value) {
                 SwipeToDismissBoxValue.StartToEnd -> {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    view.buzz(if (n.done) Buzz.UNDONE else Buzz.DONE)
                     vm.toggleDone(n.id)
                     false // snap back; the note moves to its new section
                 }
                 SwipeToDismissBoxValue.EndToStart -> {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    view.buzz(Buzz.THRESHOLD)
                     moving = true
                     false // snap back; the sheet asks when
                 }
@@ -515,7 +514,7 @@ private fun SwipeBackground(
 @Composable
 private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder: Boolean, openNow: Boolean = false) {
     val cs = MaterialTheme.colorScheme
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     var expanded by rememberSaveable(n.id) { mutableStateOf(false) }
     LaunchedEffect(openNow) { if (openNow) expanded = true }
@@ -525,12 +524,14 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
     var checked by remember(n.id, n.done) { mutableStateOf(n.done) }
     val toggle: () -> Unit = {
         checked = !checked
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        view.buzz(if (checked) Buzz.DONE else Buzz.UNDONE)
         scope.launch { delay(320); vm.toggleDone(n.id) }
     }
 
+    // Without a Claude key a note is simply kept as written: no spinner and no warning.
+    val unconnected = n.error == NotesViewModel.NO_KEY
     val organizing = n.state == ProcessState.PENDING && n.error == null
-    val needsAttention = n.state == ProcessState.FAILED || (n.state == ProcessState.PENDING && n.error != null)
+    val needsAttention = !unconnected && (n.state == ProcessState.FAILED || (n.state == ProcessState.PENDING && n.error != null))
 
     val elevation by animateDpAsState(if (expanded) 6.dp else 0.dp, Motion.soft(), label = "cardLift")
     val contentAlpha by animateFloatAsState(if (checked) 0.5f else 1f, tween(220), label = "doneAlpha")
@@ -547,7 +548,7 @@ private fun NoteItem(n: Note, vm: NotesViewModel, onEdit: () -> Unit, showFolder
                     interactionSource = interaction,
                     indication = ripple(),
                     onClick = { expanded = !expanded },
-                    onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onEdit() },
+                    onLongClick = { view.buzz(Buzz.HOLD); onEdit() },
                     onClickLabel = if (expanded) "Collapse" else "Show actions",
                     onLongClickLabel = "Edit",
                 )
@@ -627,7 +628,7 @@ private fun RoundCheck(checked: Boolean, high: Boolean, onToggle: () -> Unit) {
     val burst = remember { Animatable(1f) }
     var seen by remember { mutableStateOf(checked) }
     LaunchedEffect(checked) {
-        if (checked && !seen) { burst.snapTo(0f); burst.animateTo(1f, tween(520)) }
+        if (checked && !seen && !Motion.reduced) { burst.snapTo(0f); burst.animateTo(1f, tween(520)) }
         seen = checked
     }
     val burstColor = cs.primary

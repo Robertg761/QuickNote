@@ -43,6 +43,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("dynamic_color", false)
         set(v) = sp.edit().putBoolean("dynamic_color", v).apply()
 
+    /** Stop movement and bounce in the app's own animations. */
+    var reduceMotion: Boolean
+        get() = sp.getBoolean("reduce_motion", false)
+        set(v) = sp.edit().putBoolean("reduce_motion", v).apply()
+
+    /** The "connect Claude" card on the home screen was closed; don't show it again. */
+    var setupHintDismissed: Boolean
+        get() = sp.getBoolean("setup_hint_dismissed", false)
+        set(v) = sp.edit().putBoolean("setup_hint_dismissed", v).apply()
+
     /** File every new note into a folder automatically (Claude picks or creates one). */
     var autoFolder: Boolean
         get() = sp.getBoolean("auto_folder", true)

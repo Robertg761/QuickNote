@@ -37,10 +37,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.SolidColor
@@ -73,7 +72,8 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
     val ctx = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
-    var showSettings by rememberSaveable { mutableStateOf(vm.prefs.apiKey.isBlank()) }
+    // The app opens on capture even on day one; connecting Claude is offered, never demanded.
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Note?>(null) }
 
     // Ask for calendar access once, up front, so the organizer can file events.
@@ -120,6 +120,11 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
                     val r = snackbar.showSnackbar("Pinned to the top of Now", actionLabel = "Also in notifications", duration = SnackbarDuration.Long)
                     if (r == SnackbarResult.ActionPerformed) vm.setInShade(id, true)
                 }
+                m == NotesViewModel.RECEIPT -> vm.lastReceipt?.let { r ->
+                    // What automatic filing just did, with a way to take it back or change it.
+                    val res = snackbar.showSnackbar(ReceiptVisuals(r.text) { activity.openNoteRequest.value = r.noteId })
+                    if (res == SnackbarResult.ActionPerformed) vm.undoReceipt(r)
+                }
                 m == NotesViewModel.ASK_NOTIFICATIONS -> {
                     if (android.os.Build.VERSION.SDK_INT >= 33) calPerm.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
                     else vm.notificationPermissionAnswered()
@@ -151,6 +156,9 @@ fun QuickNoteApp(vm: NotesViewModel, activity: MainActivity) {
             if (settings) SettingsScreen(vm) { showSettings = false; vm.processPending() }
             else HomeScreen(vm, activity, notes, onEdit = { editing = it }, onSettings = { showSettings = true })
         }
+
+        val allClear by vm.allClear.collectAsStateWithLifecycle()
+        AllClearMoment(allClear, Modifier.align(Alignment.Center))
 
         SnackbarHost(
             snackbar,
@@ -264,7 +272,7 @@ private fun HomeScreen(
     BackHandler(enabled = searching) { closeSearch() }
 
     // Pull down past the top of the list to open search, the way you'd reach for it without looking.
-    val haptics = LocalHapticFeedback.current
+    val hostView = LocalView.current
     val pullThreshold = with(LocalDensity.current) { 96.dp.toPx() }
     val pullToSearch = remember(pullThreshold) {
         object : NestedScrollConnection {
@@ -278,7 +286,7 @@ private fun HomeScreen(
                 val far = pulled >= pullThreshold
                 pulled = 0f
                 if (far && !searching) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    hostView.buzz(Buzz.THRESHOLD)
                     searching = true
                 }
                 return Velocity.Zero
@@ -334,6 +342,33 @@ private fun HomeScreen(
                 enter = fadeIn(tween(160)) + expandVertically(Motion.size),
                 exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
             ) { FilterTabs(filter = filter, onSelect = { filter = it }) }
+
+            // Day one: capture works straight away; tidying by Claude is an offer you can close for good.
+            var setupHint by remember { mutableStateOf(vm.prefs.apiKey.isBlank() && !vm.prefs.setupHintDismissed) }
+            AnimatedVisibility(
+                setupHint && !searching,
+                enter = fadeIn(tween(160)) + expandVertically(Motion.size),
+                exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 4.dp)) {
+                        Text("Your notes are safe as you write them", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Dates you type are understood on this phone. Connect Claude if you also want each note tidied and filed for you.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { vm.prefs.setupHintDismissed = true; setupHint = false }) { Text("Not now") }
+                            TextButton(onClick = onSettings) { Text("Connect Claude") }
+                        }
+                    }
+                }
+            }
 
             AnimatedVisibility(
                 activeSearch,
@@ -867,6 +902,13 @@ private fun FilterTabs(filter: Filter, onSelect: (Filter) -> Unit) {
     }
 }
 
+/** The receipt for automatic filing: "Undo" is the snackbar's action and "Change" opens the note. */
+private class ReceiptVisuals(override val message: String, val onChange: () -> Unit) : SnackbarVisuals {
+    override val actionLabel = "Undo"
+    override val withDismissAction = false
+    override val duration = SnackbarDuration.Long
+}
+
 @Composable
 private fun QuickSnackbar(data: SnackbarData) {
     val scheme = MaterialTheme.colorScheme
@@ -879,6 +921,11 @@ private fun QuickSnackbar(data: SnackbarData) {
     ) {
         Row(Modifier.padding(start = 18.dp, end = 6.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(data.visuals.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
+            (data.visuals as? ReceiptVisuals)?.let { r ->
+                TextButton(onClick = { r.onChange(); data.dismiss() }, colors = ButtonDefaults.textButtonColors(contentColor = scheme.inverseOnSurface)) {
+                    Text("Change", style = MaterialTheme.typography.labelLarge)
+                }
+            }
             data.visuals.actionLabel?.let { label ->
                 TextButton(onClick = { data.performAction() }, colors = ButtonDefaults.textButtonColors(contentColor = scheme.inversePrimary)) {
                     Text(label, style = MaterialTheme.typography.labelLarge)

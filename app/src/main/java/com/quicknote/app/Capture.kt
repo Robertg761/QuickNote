@@ -41,8 +41,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
@@ -77,7 +77,7 @@ private const val WAVE_BARS = 32
 @Composable
 fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Modifier) {
     val ctx = activity
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     var text by rememberSaveable { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
     var prefix by remember { mutableStateOf("") }
@@ -96,17 +96,23 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
     var ghost by remember { mutableStateOf<String?>(null) }
     val ghostAnim = remember { Animatable(0f) }
 
+    // What the phone understood about "when", shown while typing so nothing is a surprise later.
+    var ignoreDate by remember { mutableStateOf(false) }
+    if (text.isEmpty() && ignoreDate) ignoreDate = false
+    val spotted = remember(text, ignoreDate) { if (ignoreDate) null else DateSpotter.spot(text) }
+    val twentyFour = android.text.format.DateFormat.is24HourFormat(ctx)
+
     lateinit var speech: SpeechInput
 
     fun submit() {
         if (text.isBlank()) return
         if (listening) speech.cancel()
-        vm.addNote(text)
+        vm.addNote(text, spotted)
         ghost = text
         text = ""
         prefix = ""
         show(Notice.Saved)
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        view.buzz(Buzz.SAVE)
         if (focused) runCatching { focus.requestFocus() }
     }
 
@@ -173,7 +179,11 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
     // While a phrase is still being recognized, its not-yet-final words are shown dimmed.
     val committedLen = if (listening) prefix.trim().length.coerceAtMost(text.length) else text.length
     val partialColor = scheme.onSurfaceVariant.copy(alpha = 0.75f)
-    val transform = remember(committedLen, partialColor) { PartialTranscriptTransformation(committedLen, partialColor) }
+    val dateRanges = spotted?.ranges.orEmpty()
+    val dateColor = scheme.primary
+    val transform = remember(committedLen, partialColor, dateRanges, dateColor) {
+        PartialTranscriptTransformation(committedLen, partialColor, dateRanges, dateColor)
+    }
     val action = when {
         listening -> MainAction.STOP
         text.isNotBlank() -> MainAction.SEND
@@ -270,6 +280,29 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
                         }
                     }
                     ComposerButton(action, if (listening) level else 0f, onClick = { if (action == MainAction.SEND) submit() else onMic() })
+                }
+                AnimatedVisibility(
+                    visible = spotted != null,
+                    enter = fadeIn(tween(160)) + expandVertically(Motion.size),
+                    exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
+                ) {
+                    // Kept while it animates away, so the label doesn't blank out first.
+                    var last by remember { mutableStateOf(spotted) }
+                    if (spotted != null) last = spotted
+                    val label = last?.label(twentyFourHour = twentyFour).orEmpty()
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 12.dp, bottom = 10.dp).height(36.dp).clip(CircleShape)
+                            .background(scheme.primary.copy(alpha = 0.1f)).padding(start = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(painterResource(R.drawable.shell_clock), null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.primary, maxLines = 1)
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).clickable(onClickLabel = "Don't set a date", role = Role.Button) { ignoreDate = true },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Default.Close, "Don't set a date", tint = scheme.primary, modifier = Modifier.size(16.dp)) }
+                    }
                 }
             }
         }
@@ -399,17 +432,27 @@ private fun Waveform(levels: List<Float>, modifier: Modifier = Modifier) {
 }
 
 /** Dims the trailing, still-being-recognized part of the transcript. Offsets are unchanged. */
-private class PartialTranscriptTransformation(private val committed: Int, private val color: Color) : VisualTransformation {
+private class PartialTranscriptTransformation(
+    private val committed: Int,
+    private val color: Color,
+    /** Where a date or time was understood; those words are tinted. */
+    private val dates: List<IntRange> = emptyList(),
+    private val dateColor: Color = Color.Unspecified,
+) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        if (committed >= text.length) return TransformedText(text, OffsetMapping.Identity)
+        if (committed >= text.length && dates.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
         val styled = buildAnnotatedString {
             append(text)
-            addStyle(SpanStyle(color = color), committed.coerceAtLeast(0), text.length)
+            dates.forEach { r ->
+                if (r.first >= 0 && r.last < text.length) addStyle(SpanStyle(color = dateColor, fontWeight = FontWeight.Medium), r.first, r.last + 1)
+            }
+            if (committed < text.length) addStyle(SpanStyle(color = color), committed.coerceAtLeast(0), text.length)
         }
         return TransformedText(styled, OffsetMapping.Identity)
     }
 
     override fun equals(other: Any?) =
-        other is PartialTranscriptTransformation && other.committed == committed && other.color == color
-    override fun hashCode() = 31 * committed + color.hashCode()
+        other is PartialTranscriptTransformation && other.committed == committed && other.color == color &&
+            other.dates == dates && other.dateColor == dateColor
+    override fun hashCode() = 31 * (31 * committed + color.hashCode()) + dates.hashCode()
 }
