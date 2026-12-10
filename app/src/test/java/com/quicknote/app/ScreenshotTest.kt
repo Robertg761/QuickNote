@@ -284,9 +284,9 @@ class ScreenshotTest {
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         scenario.onActivity { it.pageRequest.value = "4" }
-        compose.mainClock.advanceTimeBy(1000)
-        compose.onNodeWithContentDescription("More actions").performClick()
-        compose.mainClock.advanceTimeBy(600)
+        compose.mainClock.advanceTimeBy(1500)
+        compose.onNodeWithContentDescription("More actions", useUnmergedTree = true).performClick()
+        repeat(40) { compose.mainClock.advanceTimeByFrame() }
         shotWithoutIdle("27_note_more_menu")
     }
 
