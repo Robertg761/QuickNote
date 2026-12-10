@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Share
@@ -168,8 +170,7 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
                 IconButton(onClick = { saveNow(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 Spacer(Modifier.weight(1f))
                 Text(if (busy) "Claude is tidying this…" else if (dirty) "Saving…" else "Saved", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { saveNow(); onDetails(n.copy(title = title, body = body)) }) { Text("Details") }
+                Spacer(Modifier.width(16.dp))
             }
 
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
@@ -220,12 +221,12 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
                     }
                     TextButton(onClick = { asText = true }, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Edit as text") }
                 } else {
-                    PageField(body, { body = it }, "Write here…", bodyStyle, singleLine = false, modifier = Modifier.heightIn(min = 200.dp), readOnly = busy)
+                    PageField(body, { body = it }, "Write here…", bodyStyle, singleLine = false, modifier = Modifier.heightIn(min = if (body.isBlank()) 160.dp else 0.dp), readOnly = busy)
                     if (isList) TextButton(onClick = { asText = false }, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Show as a checklist") }
                     else if (allItems.size >= 2 && !busy) TextButton(
                         onClick = { body = Checklist.makeTickable(body); asText = false }, contentPadding = PaddingValues(horizontal = 0.dp),
                     ) { Text("Make this a checklist") }
-                    else Text(
+                    else if (body.isBlank()) Text(
                         "Start lines with \"- \" to make a list you can tick off.",
                         style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant.copy(alpha = 0.8f),
                         modifier = Modifier.padding(top = 8.dp),
@@ -234,10 +235,13 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
 
                 val related = remember(notes, noteId) { NoteLinks(notes).related(n) }
                 if (related.isNotEmpty()) {
-                    Spacer(Modifier.height(24.dp))
+                    // Right under the words, set apart by a hairline, so it reads as part of this note.
+                    Spacer(Modifier.height(20.dp))
+                    HorizontalDivider(color = cs.outlineVariant)
+                    Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Connected ideas", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { showWeb = true }) { Text("See its web") }
+                        Text("Connected", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showWeb = true }) { Text("See web") }
                     }
                     related.forEach { r ->
                         Row(
@@ -256,30 +260,55 @@ fun NotePage(noteId: String, vm: NotesViewModel, onClose: () -> Unit, onDetails:
                 Spacer(Modifier.height(24.dp))
             }
 
+            // Two everyday actions that always fit, and everything else one tap away under More.
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                PillAction(painterResource(R.drawable.ic_mic), "Add to this", tint = cs.primary, onClick = { adding = true })
+                PillAction(painterResource(R.drawable.ic_mic), "Add to this", tint = cs.primary, onClick = { adding = true }, modifier = Modifier.weight(1f))
                 PillAction(
                     rememberVectorPainter(Icons.Outlined.Notifications), if (n.hasUpcomingReminder) "Reminder" else "Remind",
                     tint = if (n.hasUpcomingReminder) cs.tertiary else cs.onSurfaceVariant, onClick = { reminding = true },
+                    modifier = Modifier.weight(1f),
                 )
-                PillAction(rememberVectorPainter(Icons.Default.Add), "Photo", onClick = {
-                    pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                })
-                if (!n.done && !busy) PillAction(painterResource(R.drawable.list_ic_sparkle), "Break it down", onClick = { saveNow(); vm.breakDown(n.id) })
-                PillAction(painterResource(R.drawable.ic_folder), if (n.folder == null) "Folder" else "Move", onClick = { moving = true })
-                if (!n.done) PillAction(
-                    painterResource(R.drawable.shell_pin), if (n.pinned) "Unpin" else "Pin",
-                    tint = if (n.pinned) cs.primary else cs.onSurfaceVariant, onClick = { vm.togglePin(n.id) },
-                )
-                PillAction(rememberVectorPainter(Icons.Outlined.Share), "Share", onClick = {
-                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"; putExtra(Intent.EXTRA_TEXT, title + "\n\n" + body)
-                    }, "Share note"))
-                })
-                PillAction(rememberVectorPainter(Icons.Outlined.Delete), "Delete", tint = cs.error, onClick = { onClose(); vm.delete(n.id) })
+                var more by remember { mutableStateOf(false) }
+                Box {
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).background(cs.surfaceContainer)
+                            .clickable(role = Role.Button) { more = true },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Default.MoreVert, "More actions", tint = cs.onSurface) }
+                    DropdownMenu(
+                        expanded = more, onDismissRequest = { more = false },
+                        shape = MaterialTheme.shapes.medium,
+                        containerColor = cs.surfaceContainerLow,
+                        tonalElevation = 2.dp, shadowElevation = 6.dp,
+                    ) {
+                        @Composable
+                        fun item(label: String, icon: androidx.compose.ui.graphics.painter.Painter, tint: Color = cs.onSurfaceVariant, action: () -> Unit) = DropdownMenuItem(
+                            text = { Text(label, style = MaterialTheme.typography.bodyLarge, color = if (tint == cs.error) cs.error else cs.onSurface) },
+                            leadingIcon = { Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp)) },
+                            onClick = { more = false; action() },
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                        )
+                        item("Add photo", rememberVectorPainter(Icons.Default.Add)) {
+                            pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                        if (!n.done && !busy) item("Break it down", painterResource(R.drawable.list_ic_sparkle), tint = cs.tertiary) { saveNow(); vm.breakDown(n.id) }
+                        item(if (n.folder == null) "Put in a folder" else "Move to folder", painterResource(R.drawable.ic_folder)) { moving = true }
+                        if (!n.done) item(if (n.pinned) "Unpin" else "Pin", painterResource(R.drawable.shell_pin), tint = if (n.pinned) cs.primary else cs.onSurfaceVariant) { vm.togglePin(n.id) }
+                        item("Share", rememberVectorPainter(Icons.Outlined.Share)) {
+                            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, title + "\n\n" + body)
+                            }, "Share note"))
+                        }
+                        item("Details", rememberVectorPainter(Icons.Outlined.Info)) { saveNow(); onDetails(n.copy(title = title, body = body)) }
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = cs.outlineVariant)
+                        item("Delete", rememberVectorPainter(Icons.Outlined.Delete), tint = cs.error) { onClose(); vm.delete(n.id) }
+                    }
+                }
             }
         }
     }

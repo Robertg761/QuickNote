@@ -396,8 +396,6 @@ private fun HomeScreen(
         FolderFilter.Unfiled -> "Unfiled"
         is FolderFilter.In -> f.name
     }
-    // The big line greets you; a folder's name takes its place while you are inside one.
-    val headline = if (folderFilter == FolderFilter.All) greeting() else title
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -415,6 +413,10 @@ private fun HomeScreen(
                     onOrganize = { closeSidebar(); vm.organizeIdeas() },
                     onTidy = { closeSidebar(); vm.tidyFoldersNow() },
                     onManage = { closeSidebar(); manageFolders = true },
+                    onPick = { closeSidebar(); vm.pickForMe() },
+                    onPlanDay = { closeSidebar(); vm.planDay() },
+                    onTimeline = { closeSidebar(); showTimeline = true },
+                    onWeb = { closeSidebar(); showWeb = true },
                 )
             }
         },
@@ -425,7 +427,6 @@ private fun HomeScreen(
                 state = scroll.state,
                 scrolled = listState.canScrollBackward,
                 title = title,
-                headline = headline,
                 folder = (folderFilter as? FolderFilter.In)?.name,
                 summary = summaryLine(openActions, dueToday, doneToday),
                 onTitle = { scope.launch { drawer.open() } },
@@ -436,14 +437,10 @@ private fun HomeScreen(
                 onSubmitSearch = { vm.rememberSearch(query) },
                 filterCount = extra.count - (if (extra.folder != null) 1 else 0),
                 onFilters = { showFilters = true },
-                onPlanDay = { vm.planDay() },
                 trashCount = trash.size,
                 onTrash = { showTrash = true },
                 sweepCount = sweepCount,
                 onSweep = { showSweep = true },
-                onWeb = { showWeb = true },
-                onPick = { vm.pickForMe() },
-                onTimeline = { showTimeline = true },
                 onWrapUp = { vm.wrapUpRequest.value = true },
                 onSettings = onSettings,
             )
@@ -651,11 +648,6 @@ private fun summaryLine(open: Int, dueToday: Int, doneToday: Int): String = buil
     if (doneToday > 0) add("$doneToday done today")
 }.joinToString("  ·  ")
 
-private fun greeting(hour: Int = java.time.LocalTime.now().hour): String = when (hour) {
-    in 5..11 -> "Good morning"
-    in 12..16 -> "Good afternoon"
-    else -> "Good evening"
-}
 
 /** What search shows before anything is typed: recent searches, folders and common tags, all one tap. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -749,7 +741,6 @@ private fun HomeHeader(
     state: TopAppBarState,
     scrolled: Boolean,
     title: String,
-    headline: String,
     /** The folder being shown, when it is a real one (so its colour or emoji can be shown). */
     folder: String?,
     summary: String,
@@ -761,14 +752,10 @@ private fun HomeHeader(
     onSubmitSearch: () -> Unit,
     filterCount: Int,
     onFilters: () -> Unit,
-    onPlanDay: () -> Unit,
     trashCount: Int,
     onTrash: () -> Unit,
     sweepCount: Int,
     onSweep: () -> Unit,
-    onWeb: () -> Unit,
-    onPick: () -> Unit,
-    onTimeline: () -> Unit,
     onWrapUp: () -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -788,27 +775,16 @@ private fun HomeHeader(
                     SearchPill(query, onQuery, onClose = { onSearch(false) }, onSubmitSearch, filterCount, onFilters, Modifier.padding(start = 4.dp, end = 8.dp))
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        // The folder name slides up into the bar as the big title scrolls away.
-                        IconButton(onClick = onTitle) { Icon(Icons.Default.Menu, "Folders") }
+                        // Where you are, always in the bar; tapping it opens the side menu.
+                        IconButton(onClick = onTitle) { Icon(Icons.Default.Menu, "Menu") }
                         Row(
-                            Modifier.weight(1f).clip(CircleShape).clickable(enabled = collapsed > 0.55f, onClick = onTitle)
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                .graphicsLayer {
-                                    val t = ((collapsed - 0.55f) / 0.45f).coerceIn(0f, 1f)
-                                    alpha = t
-                                    translationY = (1f - t) * 12.dp.toPx()
-                                },
+                            Modifier.weight(1f).clip(CircleShape).clickable(onClickLabel = "Switch folder", onClick = onTitle)
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (folder != null) { FolderMark(folder, size = 18.dp); Spacer(Modifier.width(8.dp)) }
                             Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Icon(Icons.Rounded.KeyboardArrowDown, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                        }
-                        // Once the chips have scrolled away, their two destinations stay reachable up here.
-                        if (collapsed > 0.55f) {
-                            IconButton(onClick = onWeb) { Icon(painterResource(R.drawable.shell_web), "Idea web", modifier = Modifier.size(22.dp)) }
-                            IconButton(onClick = onPlanDay) {
-                                Icon(painterResource(R.drawable.shell_sparkle), "Plan my day", tint = scheme.tertiary, modifier = Modifier.size(22.dp))
-                            }
                         }
                         IconButton(onClick = { onSearch(true) }) { Icon(Icons.Default.Search, "Search") }
                         OverflowMenu(trashCount, onTrash, sweepCount, onSweep, onSettings, onWrapUp)
@@ -824,64 +800,18 @@ private fun HomeHeader(
             exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
         ) {
         CollapsingArea(state) {
-            Column(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
-                    .graphicsLayer {
-                        alpha = (1f - collapsed * 1.6f).coerceIn(0f, 1f)
-                        val s = 1f - 0.04f * collapsed
-                        scaleX = s; scaleY = s
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
-                    },
-            ) {
+            // One quiet line: the day and what is due. Everything else lives in the side menu.
+            AnimatedContent(
+                targetState = summary,
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
+                label = "summary",
+                modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 6.dp)
+                    .graphicsLayer { alpha = (1f - collapsed * 1.6f).coerceIn(0f, 1f) },
+            ) { s ->
                 Text(
-                    LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d")).uppercase(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp),
+                    LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMM d")) + "  ·  " + s,
+                    style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                AnimatedContent(
-                    targetState = headline,
-                    transitionSpec = {
-                        (fadeIn(tween(200, delayMillis = 60)) + slideInVertically(Motion.placement) { it / 2 }) togetherWith
-                            (fadeOut(tween(120)) + slideOutVertically(Motion.placement) { -it / 2 }) using SizeTransform(clip = false)
-                    },
-                    label = "headline",
-                ) { t ->
-                    Text(
-                        t, style = MaterialTheme.typography.headlineLarge, color = scheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
-                    )
-                }
-                AnimatedContent(
-                    targetState = summary,
-                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-                    label = "summary",
-                ) { s ->
-                    Text(s, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
-                }
-                Spacer(Modifier.height(12.dp))
-                // Where you are and the two places worth a visit, each with its name on it.
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 4.dp, end = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    HeaderChip(title, onClick = onTitle, onClickLabel = "Switch folder", chevron = true) {
-                        if (folder != null) FolderMark(folder, size = 18.dp)
-                        else Icon(painterResource(R.drawable.ic_folder), null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
-                    HeaderChip("Pick for me", onClick = onPick) {
-                        Icon(Icons.Default.PlayArrow, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-                    }
-                    HeaderChip("Timeline", onClick = onTimeline) {
-                        Icon(painterResource(R.drawable.shell_clock), null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
-                    HeaderChip("Idea web", onClick = onWeb) {
-                        Icon(painterResource(R.drawable.shell_web), null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-                    }
-                    HeaderChip("Plan my day", onClick = onPlanDay) {
-                        Icon(painterResource(R.drawable.shell_sparkle), null, tint = scheme.tertiary, modifier = Modifier.size(18.dp))
-                    }
-                }
             }
         }
         }
@@ -902,33 +832,6 @@ private fun CollapsingArea(state: TopAppBarState, content: @Composable () -> Uni
         measured = p.height
         val offset = state.heightOffset.roundToInt().coerceIn(-p.height, 0)
         layout(p.width, p.height + offset) { p.placeRelative(0, offset) }
-    }
-}
-
-/** A small labelled pill in the header: an icon, a name, and a chevron when it opens a picker. */
-@Composable
-private fun HeaderChip(
-    label: String,
-    onClick: () -> Unit,
-    onClickLabel: String? = null,
-    chevron: Boolean = false,
-    leading: @Composable () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        Modifier.pressScale(interaction, 0.96f).height(44.dp).clip(CircleShape).background(scheme.surfaceContainerHigh)
-            .clickable(interactionSource = interaction, indication = ripple(), role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
-            .padding(start = 12.dp, end = if (chevron) 8.dp else 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        leading()
-        Spacer(Modifier.width(6.dp))
-        Text(
-            label, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp),
-        )
-        if (chevron) Icon(Icons.Rounded.KeyboardArrowDown, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
     }
 }
 
