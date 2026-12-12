@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.quicknote.app.UpgradesTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-12T11:28:48.187Z" hostname="runnervm5g69j" time="1.273">
+  <properties/>
+  <testcase name="backupZipRoundTripsNotesPhotosAndPrefsWithoutApiKey" classname="com.quicknote.app.UpgradesTest" time="1.177"/>
+  <testcase name="widgetTasksPicksAtMostThreeActionableNowItems" classname="com.quicknote.app.UpgradesTest" time="0.036"/>
+  <testcase name="monthlyUsageAccumulatesAndResetsOnNewMonth" classname="com.quicknote.app.UpgradesTest" time="0.031"/>
+  <testcase name="apiKeyMigratesToSecretsPrefsAndExcludesLegacyPref" classname="com.quicknote.app.UpgradesTest" time="0.029"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

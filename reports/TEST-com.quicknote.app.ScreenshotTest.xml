@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.quicknote.app.ScreenshotTest" tests="26" skipped="0" failures="0" errors="0" timestamp="2026-12-12T11:28:21.668Z" hostname="runnervm5g69j" time="26.501">
+  <properties/>
+  <testcase name="timeline" classname="com.quicknote.app.ScreenshotTest" time="11.83"/>
+  <testcase name="tap_opens_note" classname="com.quicknote.app.ScreenshotTest" time="0.953"/>
+  <testcase name="composing" classname="com.quicknote.app.ScreenshotTest" time="0.716"/>
+  <testcase name="search" classname="com.quicknote.app.ScreenshotTest" time="0.72"/>
+  <testcase name="settings_dark" classname="com.quicknote.app.ScreenshotTest" time="0.952"/>
+  <testcase name="folder_switcher" classname="com.quicknote.app.ScreenshotTest" time="0.538"/>
+  <testcase name="pin_note" classname="com.quicknote.app.ScreenshotTest" time="1.161"/>
+  <testcase name="new_folder_dialog" classname="com.quicknote.app.ScreenshotTest" time="0.527"/>
+  <testcase name="idea_web" classname="com.quicknote.app.ScreenshotTest" time="0.544"/>
+  <testcase name="all_notes" classname="com.quicknote.app.ScreenshotTest" time="0.406"/>
+  <testcase name="folder_colours" classname="com.quicknote.app.ScreenshotTest" time="0.656"/>
+  <testcase name="menu" classname="com.quicknote.app.ScreenshotTest" time="0.404"/>
+  <testcase name="focus" classname="com.quicknote.app.ScreenshotTest" time="0.465"/>
+  <testcase name="folder_tidy" classname="com.quicknote.app.ScreenshotTest" time="0.451"/>
+  <testcase name="folder_view" classname="com.quicknote.app.ScreenshotTest" time="0.449"/>
+  <testcase name="first_run" classname="com.quicknote.app.ScreenshotTest" time="0.402"/>
+  <testcase name="add_to_idea" classname="com.quicknote.app.ScreenshotTest" time="0.942"/>
+  <testcase name="low_stimulation" classname="com.quicknote.app.ScreenshotTest" time="0.374"/>
+  <testcase name="theme_sage" classname="com.quicknote.app.ScreenshotTest" time="0.37"/>
+  <testcase name="note_expanded" classname="com.quicknote.app.ScreenshotTest" time="0.804"/>
+  <testcase name="home_light" classname="com.quicknote.app.ScreenshotTest" time="0.319"/>
+  <testcase name="reminder_dialog" classname="com.quicknote.app.ScreenshotTest" time="0.947"/>
+  <testcase name="wrap_up" classname="com.quicknote.app.ScreenshotTest" time="0.449"/>
+  <testcase name="now_view" classname="com.quicknote.app.ScreenshotTest" time="0.397"/>
+  <testcase name="note_page" classname="com.quicknote.app.ScreenshotTest" time="0.372"/>
+  <testcase name="home_dark" classname="com.quicknote.app.ScreenshotTest" time="0.351"/>
+  <system-out><![CDATA[Roborazzi: View.captureToImage Could not find window for view. Falling back to View#draw instead of PixelCopy(If you are using Material3 dialogs, this is expected).
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

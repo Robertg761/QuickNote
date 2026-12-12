@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.quicknote.app.FilingTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-12T11:28:21.342Z" hostname="runnervm5g69j" time="0.011">
+  <properties/>
+  <testcase name="only_longer_notes_are_offered_for_splitting" classname="com.quicknote.app.FilingTest" time="0.0"/>
+  <testcase name="merges_snap_to_real_folders_and_never_overlap" classname="com.quicknote.app.FilingTest" time="0.001"/>
+  <testcase name="folder_info_counts_notes_and_shows_the_newest_titles" classname="com.quicknote.app.FilingTest" time="0.002"/>
+  <testcase name="top_tags_are_lowercase_and_most_used_first" classname="com.quicknote.app.FilingTest" time="0.003"/>
+  <testcase name="lessons_are_newest_first_without_repeating_a_note" classname="com.quicknote.app.FilingTest" time="0.003"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

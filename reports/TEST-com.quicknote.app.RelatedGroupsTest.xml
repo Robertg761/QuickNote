@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.quicknote.app.RelatedGroupsTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-12T11:28:21.359Z" hostname="runnervm5g69j" time="0.019">
+  <properties/>
+  <testcase name="a_picked_link_groups_notes_without_a_shared_tag" classname="com.quicknote.app.RelatedGroupsTest" time="0.01"/>
+  <testcase name="nothing_to_group_means_a_plain_list" classname="com.quicknote.app.RelatedGroupsTest" time="0.001"/>
+  <testcase name="a_folder_counts_as_emptied_only_when_its_last_note_leaves" classname="com.quicknote.app.RelatedGroupsTest" time="0.006"/>
+  <testcase name="inside_a_folder_the_newest_note_comes_first_and_done_ones_last" classname="com.quicknote.app.RelatedGroupsTest" time="0.001"/>
+  <testcase name="related_notes_sit_together_named_by_their_shared_tag" classname="com.quicknote.app.RelatedGroupsTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

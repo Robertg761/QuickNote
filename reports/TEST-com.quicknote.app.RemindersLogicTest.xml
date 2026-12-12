@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.quicknote.app.RemindersLogicTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-12-12T11:28:21.380Z" hostname="runnervm5g69j" time="0.034">
+  <properties/>
+  <testcase name="eventStartingVerySoonRemindsAtStart" classname="com.quicknote.app.RemindersLogicTest" time="0.013"/>
+  <testcase name="morningSummaryListsTodayAndCountsOlder" classname="com.quicknote.app.RemindersLogicTest" time="0.007"/>
+  <testcase name="nowListIsShortAndPutsTodayFirst" classname="com.quicknote.app.RemindersLogicTest" time="0.001"/>
+  <testcase name="searchCanBeLimitedToOneFolder" classname="com.quicknote.app.RemindersLogicTest" time="0.0"/>
+  <testcase name="eventRemindsFifteenMinutesEarly" classname="com.quicknote.app.RemindersLogicTest" time="0.0"/>
+  <testcase name="ideasAreNotToDosUntilTheyGetADate" classname="com.quicknote.app.RemindersLogicTest" time="0.0"/>
+  <testcase name="pinnedNotesLeadNowWithoutUsingItsPlaces" classname="com.quicknote.app.RemindersLogicTest" time="0.002"/>
+  <testcase name="lateMeansPastDueOrMissedReminder" classname="com.quicknote.app.RemindersLogicTest" time="0.001"/>
+  <testcase name="pastOrUndatedGetsNoReminder" classname="com.quicknote.app.RemindersLogicTest" time="0.0"/>
+  <testcase name="timedTaskRemindsAtItsTime" classname="com.quicknote.app.RemindersLogicTest" time="0.001"/>
+  <testcase name="sweepFindsOldUndatedNotesOnly" classname="com.quicknote.app.RemindersLogicTest" time="0.0"/>
+  <testcase name="notesLinkBySharedTagsAndWords" classname="com.quicknote.app.RemindersLogicTest" time="0.004"/>
+  <testcase name="dateOnlyRemindsAtNine" classname="com.quicknote.app.RemindersLogicTest" time="0.0"/>
+  <testcase name="dateOnlyTodayAfterNineRemindsInAnHour" classname="com.quicknote.app.RemindersLogicTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

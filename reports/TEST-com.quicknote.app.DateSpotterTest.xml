@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.quicknote.app.DateSpotterTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-12T11:28:21.295Z" hostname="runnervm5g69j" time="0.044">
+  <properties/>
+  <testcase name="aBareHourMeansTheNextTimeTheClockShowsIt" classname="com.quicknote.app.DateSpotterTest" time="0.018"/>
+  <testcase name="labelsReadNaturally" classname="com.quicknote.app.DateSpotterTest" time="0.016"/>
+  <testcase name="plainWordsBecomeADateAndTime" classname="com.quicknote.app.DateSpotterTest" time="0.001"/>
+  <testcase name="weekdaysAndClockTimes" classname="com.quicknote.app.DateSpotterTest" time="0.003"/>
+  <testcase name="ordinaryNumbersAndWordsAreLeftAlone" classname="com.quicknote.app.DateSpotterTest" time="0.001"/>
+  <testcase name="everydayNumbersAreNotTimesOrDates" classname="com.quicknote.app.DateSpotterTest" time="0.002"/>
+  <testcase name="aClockTimeBeatsTheWordTonight" classname="com.quicknote.app.DateSpotterTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
