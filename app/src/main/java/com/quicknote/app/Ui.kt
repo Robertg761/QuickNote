@@ -499,6 +499,11 @@ private fun HomeScreen(
                 }
             }
 
+            val ask by vm.ask.collectAsStateWithLifecycle()
+            LaunchedEffect(searching, query) {
+                if (!searching || query.isBlank()) vm.clearAsk()
+            }
+
             AnimatedVisibility(
                 activeSearch,
                 enter = fadeIn(tween(160)) + expandVertically(Motion.size),
@@ -508,7 +513,7 @@ private fun HomeScreen(
                 val others = extra.count - (if (extra.folder != null) 1 else 0)
                 val withFilters = if (others > 0) " · $others filter${if (others == 1) "" else "s"}" else ""
                 Row(
-                    Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 2.dp),
+                    Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -516,7 +521,7 @@ private fun HomeScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                     )
                     extra.folder?.let { f ->
                         Spacer(Modifier.width(8.dp))
@@ -531,6 +536,85 @@ private fun HomeScreen(
                             Text(f, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                             Spacer(Modifier.width(2.dp))
                             Icon(Icons.Default.Close, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    if (query.isNotBlank() && notes.isNotEmpty()) {
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            Modifier.height(32.dp).clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+                                .clickable(onClickLabel = "Ask Claude about your notes", role = Role.Button) {
+                                    focusManager.clearFocus()
+                                    vm.askNotes(query)
+                                }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(painterResource(R.drawable.shell_sparkle), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Ask Claude", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                searching && ask.visible,
+                enter = fadeIn(tween(160)) + expandVertically(Motion.size),
+                exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(R.drawable.shell_sparkle), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (ask.loading) "Looking through your notes…" else "From your notes",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { vm.clearAsk() }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, "Dismiss answer", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        if (ask.loading) {
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        } else if (ask.error != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(ask.error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else if (ask.answer != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(ask.answer.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                            val cited = remember(ask.noteIds, notes) {
+                                ask.noteIds.mapNotNull { id -> notes.firstOrNull { it.id == id } }
+                            }
+                            if (cited.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    cited.forEach { n ->
+                                        Row(
+                                            Modifier.height(32.dp).clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                                .clickable(role = Role.Button, onClickLabel = "Open ${n.displayTitle}") {
+                                                    activity.pageRequest.value = n.id
+                                                }
+                                                .padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(n.displayTitle.take(28), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

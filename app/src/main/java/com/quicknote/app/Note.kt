@@ -56,6 +56,10 @@ data class Note(
     val photos: List<String> = emptyList(),
     /** A split brain dump was undone: keep this note whole from now on. */
     val keepWhole: Boolean = false,
+    /** Transient: existing note id that Claude suggests appending to instead of creating a new note. */
+    val appendTargetId: String? = null,
+    /** Transient: bullet items to append to [appendTargetId]. */
+    val appendItems: List<String> = emptyList(),
 ) {
     val displayTitle: String get() = title.ifBlank {
         (if (edited) body else rawText).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80) ?: "Untitled note"

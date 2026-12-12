@@ -15,8 +15,9 @@ import com.quicknote.app.update.AppUpdater
 class MainActivity : ComponentActivity() {
     private val vm: NotesViewModel by viewModels()
 
-    /** Text shared into the app from another app, or a request to start voice right away. */
+    /** Text or image shared into the app from another app, or a request to start voice right away. */
     val incomingText = mutableStateOf<String?>(null)
+    val incomingImage = mutableStateOf<android.net.Uri?>(null)
     val startVoiceRequest = mutableStateOf(0)
     /** The note a tapped reminder was about; the home screen scrolls to it and opens it. */
     val openNoteRequest = mutableStateOf<String?>(null)
@@ -72,6 +73,16 @@ class MainActivity : ComponentActivity() {
                 pageRequest.value = null // the list underneath is what scrolls to the note
                 openNoteRequest.value = openNote
                 intent?.removeExtra(Reminders.EXTRA_OPEN_NOTE) // don't reopen it after a rotation
+            }
+            action == Intent.ACTION_SEND && intent?.type?.startsWith("image/") == true -> {
+                val uri = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (uri != null) incomingImage.value = uri
+                if (text.isNotBlank()) incomingText.value = text
+                intent.removeExtra(Intent.EXTRA_STREAM)
             }
             action == Intent.ACTION_SEND && intent?.type?.startsWith("text/") == true ->
                 incomingText.value = text.ifBlank { null }

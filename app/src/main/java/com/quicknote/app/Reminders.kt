@@ -435,6 +435,9 @@ class ReminderBootReceiver : BroadcastReceiver() {
                 Reminders.scheduleMorning(ctx)
                 Reminders.scheduleEvening(ctx)
                 Reminders.syncPinned(ctx, notes)
+                if (notes.any { !it.inTrash && it.state != ProcessState.PROCESSED && it.error != NotesViewModel.NO_KEY }) {
+                    PendingSyncWorker.enqueue(ctx)
+                }
             } finally { pending.finish() }
         }.start()
     }
