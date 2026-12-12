@@ -7,11 +7,15 @@ import com.anthropic.errors.AnthropicServiceException
 import com.anthropic.errors.AnthropicIoException
 import com.anthropic.errors.UnauthorizedException
 import com.anthropic.errors.RateLimitException
+import com.anthropic.models.messages.Base64ImageSource
+import com.anthropic.models.messages.CacheControlEphemeral
+import com.anthropic.models.messages.ContentBlockParam
 import com.anthropic.models.messages.JsonOutputFormat
 import com.anthropic.models.messages.Message
 import com.anthropic.models.messages.MessageCreateParams
 import com.anthropic.models.messages.OutputConfig
 import com.anthropic.models.messages.StopReason
+import com.anthropic.models.messages.TextBlockParam
 import org.json.JSONObject
 import java.time.Duration
 import java.time.ZonedDateTime
@@ -21,9 +25,13 @@ class OrganizerException(message: String) : Exception(message)
 
 /**
  * The "agent under the hood": one Claude call per note that cleans up the text
- * and returns structured fields (priority, category, due date, calendar intent).
+ * and returns structured fields (priority, category, due date, calendar intent, repeat, vision).
  */
-class ClaudeOrganizer(apiKey: String, private val model: String) {
+class ClaudeOrganizer(
+    apiKey: String,
+    private val model: String,
+    private val onUsage: (input: Long, output: Long, cacheRead: Long, cacheWrite: Long) -> Unit = { _, _, _, _ -> },
+) {
 
     private val client: AnthropicClient = AnthropicOkHttpClient.builder()
         .apiKey(apiKey)
@@ -43,10 +51,16 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             "due_time" to str("24h HH:mm if a specific time is implied, else empty string."),
             "duration_minutes" to mapOf("type" to "integer", "description" to "Expected event length in minutes if it is an event/appointment, else 0."),
             "add_to_calendar" to mapOf("type" to "boolean", "description" to "true only if this is an appointment, meeting, event, deadline or time-bound reminder that has a due_date."),
+            "repeat" to mapOf("type" to "string", "enum" to listOf("", "DAILY", "WEEKDAYS", "WEEKLY", "MONTHLY"),
+                "description" to "Set only when the note describes a recurring habit, routine or bill (e.g. 'every day', 'every weekday', 'every week', 'every month'), else empty string."),
             "tags" to mapOf("type" to "array", "items" to mapOf("type" to "string"), "description" to "1-4 short lowercase topic tags. Reuse the user's existing tags (listed) whenever one fits; only add a new tag when none does."),
             "related" to mapOf("type" to "array", "items" to mapOf("type" to "integer"),
                 "description" to "Numbers of the user's existing notes (from the numbered list) that are genuinely connected to this one: same project, idea, person or goal. At most 4. Empty when nothing is clearly connected or no list is given."),
             "folder" to str("Folder to file this note in. Strongly prefer one of the user's existing folders (exact name) whose example notes are on the same topic, and follow the user's past corrections. Only when no existing folder fits, invent a short, specific new folder name (1-3 words, Title Case). Never invent a folder that means the same as an existing one, and avoid vague names like Misc, Other or General."),
+            "append_to" to mapOf("type" to "integer",
+                "description" to "0 in almost all cases. Set to the 1-based number of an existing open list/shopping note ONLY when the user is clearly adding item(s) to that specific existing list (e.g. 'add oat milk to groceries' when an open Groceries list is in the numbered list)."),
+            "append_items" to mapOf("type" to "array", "items" to mapOf("type" to "string"),
+                "description" to "When append_to > 0, the concise item(s) to append to that list (no leading dash). Empty array when append_to is 0."),
         )
     }
 
@@ -88,6 +102,18 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         return b.build()
     }
 
+    private fun cachedSystemBlocks(stablePrefix: String, dynamicSuffix: String? = null): List<TextBlockParam> = buildList {
+        add(
+            TextBlockParam.builder()
+                .text(stablePrefix)
+                .cacheControl(CacheControlEphemeral.builder().build())
+                .build()
+        )
+        if (!dynamicSuffix.isNullOrBlank()) {
+            add(TextBlockParam.builder().text(dynamicSuffix).build())
+        }
+    }
+
     /**
      * Sends one request built by [build] (its argument says whether to include `effort`). If the
      * API rejects `effort` for the chosen model, the request is sent once more without it.
@@ -110,6 +136,15 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         } catch (e: AnthropicIoException) {
             throw OrganizerException("No connection. Tap Retry when you're online.")
         }
+        runCatching {
+            val u = response.usage()
+            onUsage(
+                u.inputTokens(),
+                u.outputTokens(),
+                u.cacheReadInputTokens().orElse(0L),
+                u.cacheCreationInputTokens().orElse(0L),
+            )
+        }
         val stop = response.stopReason().orElse(null)
         if (stop == StopReason.REFUSAL) throw OrganizerException("Claude declined to process this note.")
         if (stop == StopReason.MAX_TOKENS) throw OrganizerException("Claude's answer was cut off. Tap Retry.")
@@ -119,8 +154,8 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
     /**
      * Tidies one captured note. With [allowSplit], a ramble that holds several separate thoughts
      * comes back as several notes: the first is [note] itself, the rest are new notes. [folders]
-     * shows what each folder holds, [tags] are tags already in use and [lessons] are the user's
-     * own past filing corrections.
+     * shows what each folder holds, [tags] are tags already in use, [lessons] are the user's
+     * own past filing corrections, and [base64Images] are attached JPEG photos for Vision.
      */
     fun organize(
         note: Note,
@@ -130,12 +165,13 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
         tags: List<String> = emptyList(),
         lessons: List<String> = emptyList(),
         allowSplit: Boolean = false,
+        base64Images: List<String> = emptyList(),
     ): List<Note> {
-        val system = buildString {
-            append("You are the organizer inside a quick-capture note app. The user dictates or types a raw thought; ")
+        val stablePrefix = buildString {
+            append("You are the organizer inside a quick-capture note app. The user dictates, types, or snaps a photo of a raw thought; ")
             append("you clean it up and sort it. Voice transcripts can contain misheard words — infer the intended word from context. ")
-            append("Write in the user's voice (first person if they used it). Keep it concise.\n")
-            append(nowLine())
+            append("If photos are attached, read all useful text, dates, items or details from them. ")
+            append("Write in the user's voice (first person if they used it). Keep it concise.")
             if (allowSplit) {
                 append("\n\nThe user often brain-dumps several things at once. Split the input into separate notes ONLY when it clearly ")
                 append("holds separate thoughts that each stand on their own and belong in different places, e.g. a reminder to call someone, ")
@@ -159,7 +195,7 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             }
             if (tags.isNotEmpty()) append("\nTags already in use (reuse them): ").append(tags.joinToString(", ")).append("\n")
             if (linkCandidates.isNotEmpty()) {
-                append("\nThe user's existing notes (for the 'related' field only; never copy their content into this note):\n")
+                append("\nThe user's existing notes (for 'related' and optional 'append_to' only; never copy their content into a new note):\n")
                 linkCandidates.forEachIndexed { i, c ->
                     append(i + 1).append(". ").append(c.displayTitle.take(80))
                     val gist = c.displayBody.replace(Regex("\\s+"), " ").take(70)
@@ -167,38 +203,65 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
                     append("\n")
                 }
             }
+        }
+        val dynamicSuffix = buildString {
+            append(nowLine())
             if (!upcomingEvents.isNullOrBlank()) {
                 append("\n\nThe user's calendar for the next 7 days (for context, e.g. to resolve 'after my dentist appointment'):\n")
                 append(upcomingEvents)
             }
         }
-        val params = MessageCreateParams.builder()
+        val paramsBuilder = MessageCreateParams.builder()
             .model(model)
             .maxTokens(if (allowSplit) 8000L else 4000L)
-            .system(system)
-            .addUserMessage(note.rawText)
-            .build()
+            .systemOfTextBlockParams(cachedSystemBlocks(stablePrefix, dynamicSuffix))
+
+        if (base64Images.isEmpty()) {
+            paramsBuilder.addUserMessage(note.rawText)
+        } else {
+            val blocks = buildList<ContentBlockParam> {
+                base64Images.take(4).forEach { b64 ->
+                    add(
+                        ContentBlockParam.ofImage(
+                            Base64ImageSource.builder()
+                                .mediaType(Base64ImageSource.MediaType.IMAGE_JPEG)
+                                .data(b64)
+                                .build()
+                        )
+                    )
+                }
+                val caption = note.rawText.trim().ifBlank {
+                    "Turn this image into a clean note. Extract any text, tasks, checklist items, dates or deadlines shown."
+                }
+                add(ContentBlockParam.ofText(caption))
+            }
+            paramsBuilder.addUserMessageOfContentBlockParams(blocks)
+        }
+
+        val params = paramsBuilder.build()
         val o = JSONObject(call { effort -> params.toBuilder().outputConfig(outputConfig(if (allowSplit) splitSchema else noteSchema, effort)).build() })
         val names = folders.map { it.name }
-        if (!allowSplit) return listOf(toNote(note, o, names, linkCandidates))
+        if (!allowSplit) return listOf(toNote(note, o, names, linkCandidates, allowAppend = true))
         val arr = o.optJSONArray("notes")
         val parts = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.take(8)
         if (parts.isEmpty()) throw OrganizerException("Claude's answer was empty. Tap Retry.")
-        if (parts.size == 1) return listOf(toNote(note, parts[0], names, linkCandidates))
+        if (parts.size == 1) return listOf(toNote(note, parts[0], names, linkCandidates, allowAppend = true))
         // Each thought keeps its own words as its raw text, so a later Retry tidies only that thought.
         return parts.mapIndexed { i, p ->
             val source = p.optString("source").trim()
             val base = if (i == 0) note.copy(rawText = source.ifBlank { note.rawText })
             else Note(rawText = source.ifBlank { p.optString("body") }, createdAt = note.createdAt - i, noDate = note.noDate)
-            toNote(base, p, names, linkCandidates)
+            toNote(base, p, names, linkCandidates, allowAppend = false)
         }
     }
 
     /** Reads one note's fields from Claude's answer onto [note]. */
-    private fun toNote(note: Note, o: JSONObject, folders: List<String>, linkCandidates: List<Note>): Note {
+    private fun toNote(note: Note, o: JSONObject, folders: List<String>, linkCandidates: List<Note>, allowAppend: Boolean = false): Note {
         val dueDate = o.optString("due_date").trim().ifBlank { null }
         val dueTime = o.optString("due_time").trim().ifBlank { null }
         val duration = o.optInt("duration_minutes", 0).takeIf { it > 0 }
+        val repeatRaw = o.optString("repeat").trim()
+        val repeat = Repeat.entries.firstOrNull { it.name.equals(repeatRaw, ignoreCase = true) }?.name
         val tagsArr = o.optJSONArray("tags")
         val tags = if (tagsArr == null) emptyList() else (0 until tagsArr.length()).map { tagsArr.getString(it).trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
         val wantsCal = o.optBoolean("add_to_calendar") && dueDate != null
@@ -207,16 +270,26 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             .mapNotNull { linkCandidates.getOrNull(relatedArr.optInt(it, 0) - 1)?.id }.distinct().take(4)
         val folderRaw = cleanFolderName(o.optString("folder"))
         val suggested = folders.firstOrNull { it.equals(folderRaw, ignoreCase = true) } ?: folderRaw.ifEmpty { null }
+        val appendIdx = if (allowAppend) o.optInt("append_to", 0) else 0
+        val appendTarget = if (appendIdx > 0) linkCandidates.getOrNull(appendIdx - 1)?.takeIf { !it.done && !it.inTrash }?.id else null
+        val appendItemsArr = if (appendTarget != null) o.optJSONArray("append_items") else null
+        val appendItems = if (appendItemsArr == null) emptyList() else (0 until appendItemsArr.length())
+            .map { appendItemsArr.optString(it).trim().trimStart('-', '•', ' ') }
+            .filter { it.isNotEmpty() }
+            .distinct()
         return note.copy(
             title = o.optString("title"),
             body = o.optString("body"),
             priority = when (o.optString("priority")) { "high" -> Priority.HIGH; "low" -> Priority.LOW; else -> Priority.MEDIUM },
             category = o.optString("category", "note"),
             dueDate = dueDate, dueTime = dueTime, durationMinutes = duration,
+            repeat = note.repeat ?: repeat,
             tags = tags, wantsCalendar = wantsCal,
             state = ProcessState.PROCESSED, error = null,
             suggestedFolder = suggested,
             links = (note.links + links).distinct(),
+            appendTargetId = if (appendItems.isNotEmpty()) appendTarget else null,
+            appendItems = if (appendTarget != null) appendItems else emptyList(),
         )
     }
 
@@ -429,6 +502,47 @@ class ClaudeOrganizer(apiKey: String, private val model: String) {
             }
         }
         return result.filterValues { it.isNotEmpty() }
+    }
+
+    /** Natural-language answer to a question about the user's notes, with the matching note ids. */
+    data class AskAnswer(val answer: String, val noteIds: List<String>)
+
+    /**
+     * "Ask my notes": answers a question using only the user's own notes and cites which notes
+     * the answer came from.
+     */
+    fun askNotes(question: String, notes: List<Note>): AskAnswer {
+        val list = notes.sortedByDescending { it.createdAt }.take(120)
+        if (list.isEmpty()) return AskAnswer("You don't have any notes yet.", emptyList())
+        val schema = format(objectSchema(mapOf(
+            "answer" to mapOf("type" to "string", "description" to "Short, direct plain-text answer (1-3 sentences) based ONLY on the notes. If nothing in the notes answers the question, say so plainly."),
+            "sources" to mapOf("type" to "array", "items" to mapOf("type" to "integer"), "description" to "1-based numbers of the notes that support this answer (at most 5). Empty if none matched."),
+        )))
+        val catalog = list.mapIndexed { i, n ->
+            val meta = listOfNotNull(
+                n.folder?.let { "[$it]" },
+                n.dueDate?.let { "due $it" },
+                if (n.done) "done" else null,
+                n.tags.takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" },
+            ).joinToString(" ")
+            val body = n.displayBody.replace(Regex("\\s+"), " ").take(240)
+            "${i + 1}. ${n.displayTitle}" + (if (meta.isNotEmpty()) " ($meta)" else "") + (if (body.isNotBlank()) " — $body" else "")
+        }.joinToString("\n")
+        val stable = "You answer questions strictly from the user's personal notes. Be concise and direct. Never invent facts not in the notes.\n\nNotes:\n$catalog"
+        val params = MessageCreateParams.builder()
+            .model(model)
+            .maxTokens(1000L)
+            .systemOfTextBlockParams(cachedSystemBlocks(stable, nowLine()))
+            .addUserMessage(question.trim())
+            .build()
+        val o = JSONObject(call { effort -> params.toBuilder().outputConfig(outputConfig(schema, effort)).build() })
+        val ans = o.optString("answer").trim().ifBlank { "I couldn't find an answer in your notes." }
+        val srcArr = o.optJSONArray("sources")
+        val ids = if (srcArr == null) emptyList() else (0 until srcArr.length())
+            .mapNotNull { list.getOrNull(srcArr.optInt(it, 0) - 1)?.id }
+            .distinct()
+            .take(5)
+        return AskAnswer(ans, ids)
     }
 }
 

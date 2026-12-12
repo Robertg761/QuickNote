@@ -3,6 +3,7 @@
     <string name="shortcut_voice">Voice note</string>
     <string name="widget_hint">Capture a thought…</string>
     <string name="widget_nothing_due">Nothing due today</string>
-    <string name="widget_description">Capture a thought by voice or typing, and see what\'s due today</string>
+    <string name="widget_description">Capture a thought by voice or typing, and check off what\'s due today</string>
+    <string name="widget_mark_done">Mark done</string>
     <string name="tile_voice">Voice note</string>
 </resources>

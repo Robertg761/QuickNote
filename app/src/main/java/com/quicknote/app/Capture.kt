@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Warning
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** A short-lived note that floats just above the composer. */
 private sealed interface Notice {
@@ -83,6 +85,8 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
     var prefix by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    val attachedPhotos = remember { mutableStateListOf<String>() }
 
     // Voice level: rolling history for the waveform plus the latest value for the button halo.
     val levels = remember { mutableStateListOf<Float>() }
@@ -105,15 +109,29 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
     lateinit var speech: SpeechInput
 
     fun submit() {
-        if (text.isBlank()) return
+        if (text.isBlank() && attachedPhotos.isEmpty()) return
         if (listening) speech.cancel()
-        vm.addNote(text, spotted, noDate = ignoreDate)
-        ghost = text
+        val photos = attachedPhotos.toList()
+        vm.addNote(text, spotted, noDate = ignoreDate, photos = photos)
+        ghost = text.ifBlank { if (photos.size == 1) "Photo note" else "${photos.size} photos" }
         text = ""
         prefix = ""
+        attachedPhotos.clear()
         show(Notice.Saved)
         view.buzz(Buzz.SAVE)
         if (focused) runCatching { focus.requestFocus() }
+    }
+
+    fun attachUri(uri: android.net.Uri) {
+        scope.launch {
+            val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Photos.import(ctx, uri) }
+            if (saved != null) attachedPhotos.add(saved)
+            else show(Notice.Problem("Couldn't read that picture"))
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) attachUri(uri)
     }
 
     speech = remember {
@@ -123,7 +141,7 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
             // Each finished phrase is committed and listening carries on until you tap stop.
             onSegment = { f -> prefix = (prefix + " " + f).trim(); text = prefix },
             onSessionEnd = {
-                if (vm.prefs.autoSaveVoice && text.isNotBlank()) submit()
+                if (vm.prefs.autoSaveVoice && (text.isNotBlank() || attachedPhotos.isNotEmpty())) submit()
             },
             onListeningChanged = { on ->
                 listening = on
@@ -135,6 +153,7 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
                 levels.add(l)
                 while (levels.size > WAVE_BARS) levels.removeAt(0)
             },
+            handsFree = { vm.prefs.handsFreeVoice },
         )
     }
     DisposableEffect(Unit) { onDispose { speech.cancel() } }
@@ -155,6 +174,8 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
 
     val shared by activity.incomingText
     LaunchedEffect(shared) { shared?.let { text = (text + "\n" + it).trim(); activity.incomingText.value = null } }
+    val sharedImg by activity.incomingImage
+    LaunchedEffect(sharedImg) { sharedImg?.let { attachUri(it); activity.incomingImage.value = null } }
     val voiceReq by activity.startVoiceRequest
     LaunchedEffect(voiceReq) { if (voiceReq > 0) onMic() else runCatching { focus.requestFocus() } }
 
@@ -170,7 +191,7 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
     }
 
     val scheme = MaterialTheme.colorScheme
-    val active = focused || listening || text.isNotEmpty()
+    val active = focused || listening || text.isNotEmpty() || attachedPhotos.isNotEmpty()
     val elevation by animateDpAsState(if (active) 14.dp else 6.dp, Motion.soft(), label = "lift")
     val border by animateColorAsState(
         if (listening) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant, tween(220), label = "border")
@@ -186,7 +207,7 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
     }
     val action = when {
         listening -> MainAction.STOP
-        text.isNotBlank() -> MainAction.SEND
+        text.isNotBlank() || attachedPhotos.isNotEmpty() -> MainAction.SEND
         else -> MainAction.MIC
     }
 
@@ -219,13 +240,58 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
                     Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         RecordingDot()
                         Spacer(Modifier.width(8.dp))
-                        Text("Listening", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                        Text(
+                            if (vm.prefs.handsFreeVoice) "Listening · tap stop" else "Listening",
+                            style = MaterialTheme.typography.labelLarge, color = scheme.onSurface,
+                        )
                         Spacer(Modifier.width(14.dp))
                         Waveform(levels, Modifier.weight(1f).height(24.dp))
                     }
                 }
-                Row(Modifier.padding(start = 20.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
-                    Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                AnimatedVisibility(
+                    visible = attachedPhotos.isNotEmpty(),
+                    enter = fadeIn(tween(160)) + expandVertically(Motion.size),
+                    exit = fadeOut(tween(120)) + shrinkVertically(Motion.size),
+                ) {
+                    Row(
+                        Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        attachedPhotos.forEach { name ->
+                            Box(Modifier.size(56.dp)) {
+                                NotePhoto(name, Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)), targetPx = 200)
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).padding(2.dp).size(20.dp).clip(CircleShape)
+                                        .background(scheme.inverseSurface.copy(alpha = 0.8f))
+                                        .clickable(role = Role.Button, onClickLabel = "Remove photo") {
+                                            attachedPhotos.remove(name)
+                                            Photos.delete(ctx, listOf(name))
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Default.Close, "Remove photo", tint = scheme.inverseOnSurface, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+                    if (!listening) {
+                        IconButton(
+                            onClick = {
+                                photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                androidx.compose.material.icons.Icons.Default.Add,
+                                "Attach photo",
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                    Box(Modifier.weight(1f).padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
                         BasicTextField(
                             value = text,
                             onValueChange = { text = it; if (notice is Notice.Problem) notice = null },
@@ -242,7 +308,11 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
                                 Box {
                                     if (text.isEmpty() && ghost == null) {
                                         Text(
-                                            if (listening) "Listening…" else "Capture a thought…",
+                                            when {
+                                                listening -> "Listening…"
+                                                attachedPhotos.isNotEmpty() -> "Add a note about this photo…"
+                                                else -> "Capture a thought…"
+                                            },
                                             style = textStyle.copy(color = scheme.onSurfaceVariant.copy(alpha = 0.8f)),
                                         )
                                     }
@@ -266,12 +336,18 @@ fun Composer(vm: NotesViewModel, activity: MainActivity, modifier: Modifier = Mo
                     }
                     // Secondary controls appear only once there is something to act on.
                     AnimatedVisibility(
-                        visible = text.isNotEmpty() && !listening,
+                        visible = (text.isNotEmpty() || attachedPhotos.isNotEmpty()) && !listening,
                         enter = fadeIn(tween(150)) + scaleIn(Motion.pop(), initialScale = 0.6f),
                         exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.6f),
                     ) {
                         Row {
-                            IconButton(onClick = { text = ""; prefix = "" }) {
+                            IconButton(onClick = {
+                                text = ""; prefix = ""
+                                if (attachedPhotos.isNotEmpty()) {
+                                    Photos.delete(ctx, attachedPhotos.toList())
+                                    attachedPhotos.clear()
+                                }
+                            }) {
                                 Icon(Icons.Default.Close, "Clear", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                             }
                             IconButton(onClick = { onMic() }) {

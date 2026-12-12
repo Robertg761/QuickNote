@@ -69,6 +69,14 @@ object Photos {
     }.getOrNull()
 
     fun delete(ctx: Context, names: List<String>) = names.forEach { runCatching { file(ctx, it).delete() } }
+
+    /** Reads an attached photo scaled down and base64-encoded as JPEG for Claude Vision. */
+    fun readBase64Jpeg(ctx: Context, name: String, maxSide: Int = 1200): String? = runCatching {
+        val bmp = load(ctx, name, maxSide) ?: return null
+        val out = java.io.ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+    }.getOrNull()
 }
 
 /** A picture from a note, loaded off the main thread and cropped to fill its box. */

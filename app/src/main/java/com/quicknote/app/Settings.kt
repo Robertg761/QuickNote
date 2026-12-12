@@ -51,6 +51,8 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
     var calCtx by remember { mutableStateOf(p.calendarContext) }
     var autoVoice by remember { mutableStateOf(p.autoStartVoice) }
     var autoSave by remember { mutableStateOf(p.autoSaveVoice) }
+    var handsFree by remember { mutableStateOf(p.handsFreeVoice) }
+    var pendingRestore by remember { mutableStateOf<android.net.Uri?>(null) }
     var autoRemind by remember { mutableStateOf(p.autoReminder) }
     var nudge by remember { mutableStateOf(p.morningNudge) }
     var nudgeMinutes by remember { mutableStateOf(p.morningMinutes) }
@@ -68,11 +70,17 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
         hasCalPerm = CalendarHelper.hasPermission(ctx)
         calendars = CalendarHelper.listWritableCalendars(ctx)
     }
+    val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) vm.exportBackup(uri)
+    }
+    val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pendingRestore = uri
+    }
 
     // Every change is kept the moment it is made; there is nothing to remember to save.
     fun keep() {
         p.apiKey = key; p.model = model; p.autoCalendar = autoCal; p.autoFolder = autoFolder; p.calendarContext = calCtx
-        p.autoStartVoice = autoVoice; p.autoSaveVoice = autoSave; p.calendarId = calId
+        p.autoStartVoice = autoVoice; p.autoSaveVoice = autoSave; p.handsFreeVoice = handsFree; p.calendarId = calId
         p.autoReminder = autoRemind; p.morningNudge = nudge; p.morningMinutes = nudgeMinutes
         p.themeMode = Appearance.mode.name; p.dynamicColor = Appearance.dynamicColor
         p.reduceMotion = Motion.reduced
@@ -80,7 +88,7 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
         p.eveningWrap = wrap; p.eveningMinutes = wrapMinutes; p.resurfaceIdeas = resurface
     }
     LaunchedEffect(
-        key, model, autoCal, autoFolder, calCtx, autoVoice, autoSave, calId, autoRemind, nudge, nudgeMinutes,
+        key, model, autoCal, autoFolder, calCtx, autoVoice, autoSave, handsFree, calId, autoRemind, nudge, nudgeMinutes,
         Appearance.mode, Appearance.dynamicColor, Motion.reduced, wrap, wrapMinutes, resurface,
         Appearance.palette, Appearance.calm, Appearance.textScale,
     ) { keep() }
@@ -90,6 +98,19 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
     BackHandler { leave() }
     if (pickWrapTime) NudgeTimeDialog(wrapMinutes, title = "Evening wrap-up time", onPick = { wrapMinutes = it; pickWrapTime = false }, onDismiss = { pickWrapTime = false })
     if (pickNudgeTime) NudgeTimeDialog(nudgeMinutes, onPick = { nudgeMinutes = it; pickNudgeTime = false }, onDismiss = { pickNudgeTime = false })
+    pendingRestore?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("Restore backup?") },
+            text = { Text("This replaces your current notes, folders and rules with the ones in the backup file. Your API key is untouched.") },
+            confirmButton = {
+                TextButton(onClick = { vm.importBackup(uri); pendingRestore = null }) { Text("Restore") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestore = null }) { Text("Cancel") }
+            },
+        )
+    }
 
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().background(scheme.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
@@ -117,6 +138,8 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                 SwitchRow("Listen on open", autoVoice, icon = painterResource(R.drawable.ic_mic), subtitle = "Start listening as soon as the app opens") { autoVoice = it }
                 GroupDivider()
                 SwitchRow("Save when I tap stop", autoSave, icon = rememberVectorPainter(Icons.Default.Check), subtitle = "Voice keeps listening through pauses; tapping stop saves the note") { autoSave = it }
+                GroupDivider()
+                SwitchRow("Keep listening across long pauses", handsFree, icon = painterResource(R.drawable.ic_mic), subtitle = "Never auto-stop on silence — great for long brain dumps until you tap Stop") { handsFree = it }
             }
 
             // --- Reminders ---
@@ -284,6 +307,20 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
             SettingsGroup {
                 SettingsRow(
                     icon = painterResource(R.drawable.shell_export),
+                    title = "Back up to file (.zip)",
+                    subtitle = "Save all notes, photos, folders and rules in one file",
+                    onClick = { backupPicker.launch("QuickNote-backup-${java.time.LocalDate.now()}.zip") },
+                ) {}
+                GroupDivider()
+                SettingsRow(
+                    icon = rememberVectorPainter(Icons.Default.Refresh),
+                    title = "Restore from backup",
+                    subtitle = "Bring back notes and photos from a QuickNote .zip backup",
+                    onClick = { restorePicker.launch(arrayOf("application/zip", "application/octet-stream")) },
+                ) {}
+                GroupDivider()
+                SettingsRow(
+                    icon = painterResource(R.drawable.shell_export),
                     title = "Export as Markdown",
                     subtitle = "Share every note as one piece of text",
                     onClick = {
@@ -313,12 +350,13 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
             }
 
             // --- Claude connection: optional, so it sits below everything you use day to day ---
+            val (monthCalls, monthUsd) = remember(allNotes, model) { p.monthUsage() }
             SectionHeader("Claude connection")
             SettingsGroup {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     RowLabel(
                         painterResource(R.drawable.shell_key), "Anthropic API key",
-                        if (key.isBlank()) "Optional. With a key, Claude tidies and files each note" else "Connected. Stored only on this phone",
+                        if (key.isBlank()) "Optional. With a key, Claude tidies and files each note" else "Connected. Stored only on this phone (excluded from cloud backup)",
                     )
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
@@ -331,7 +369,12 @@ fun SettingsScreen(vm: NotesViewModel, onDone: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "Without a key your notes are still saved exactly as you write them. To get one, open console.anthropic.com, choose API Keys and create a key for one workspace.",
+                        if (monthCalls > 0) {
+                            val cost = if (monthUsd < 0.01) "< \$0.01" else "~\$${"%.2f".format(monthUsd)}"
+                            "This month: $monthCalls call${if (monthCalls == 1) "" else "s"} · $cost (prompt caching on). Without a key your notes are still saved locally."
+                        } else {
+                            "Without a key your notes are still saved exactly as you write them. To get one, open console.anthropic.com, choose API Keys and create a key for one workspace."
+                        },
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 4.dp, top = 8.dp),
                     )

@@ -4,10 +4,24 @@ import android.content.Context
 
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("quicknote", Context.MODE_PRIVATE)
+    /** Kept in its own file so Android cloud backup / device transfer rules exclude it. */
+    private val secrets = context.getSharedPreferences("quicknote_secrets", Context.MODE_PRIVATE)
 
     var apiKey: String
-        get() = sp.getString("api_key", "") ?: ""
-        set(v) = sp.edit().putString("api_key", v.trim()).apply()
+        get() {
+            val saved = secrets.getString("api_key", null)
+            if (saved != null) return saved
+            val legacy = sp.getString("api_key", "") ?: ""
+            if (legacy.isNotEmpty()) {
+                secrets.edit().putString("api_key", legacy).apply()
+                sp.edit().remove("api_key").apply()
+            }
+            return legacy
+        }
+        set(v) {
+            secrets.edit().putString("api_key", v.trim()).apply()
+            if (sp.contains("api_key")) sp.edit().remove("api_key").apply()
+        }
 
     var model: String
         get() = sp.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
@@ -175,6 +189,11 @@ class Prefs(context: Context) {
             }
         }.toString()).apply()
 
+    /** Keep voice listening across long pauses until the user taps Stop. */
+    var handsFreeVoice: Boolean
+        get() = sp.getBoolean("hands_free_voice", false)
+        set(v) = sp.edit().putBoolean("hands_free_voice", v).apply()
+
     /** The last few things searched for, newest first. */
     var recentSearches: List<String>
         get() = runCatching {
@@ -182,6 +201,42 @@ class Prefs(context: Context) {
             (0 until a.length()).map { a.getString(it) }
         }.getOrDefault(emptyList())
         set(v) = sp.edit().putString("recent_searches", org.json.JSONArray(v.take(6)).toString()).apply()
+
+    /** Records token usage from one Claude call under the current calendar month (yyyy-MM). */
+    fun recordUsage(input: Long, output: Long, cacheRead: Long = 0L, cacheWrite: Long = 0L, month: String = java.time.YearMonth.now().toString()) {
+        val reset = sp.getString("usage_month", "") != month
+        val inTotal = (if (reset) 0L else sp.getLong("usage_in", 0L)) + input.coerceAtLeast(0L)
+        val outTotal = (if (reset) 0L else sp.getLong("usage_out", 0L)) + output.coerceAtLeast(0L)
+        val crTotal = (if (reset) 0L else sp.getLong("usage_cr", 0L)) + cacheRead.coerceAtLeast(0L)
+        val cwTotal = (if (reset) 0L else sp.getLong("usage_cw", 0L)) + cacheWrite.coerceAtLeast(0L)
+        val calls = (if (reset) 0 else sp.getInt("usage_calls", 0)) + 1
+        sp.edit()
+            .putString("usage_month", month)
+            .putLong("usage_in", inTotal)
+            .putLong("usage_out", outTotal)
+            .putLong("usage_cr", crTotal)
+            .putLong("usage_cw", cwTotal)
+            .putInt("usage_calls", calls)
+            .apply()
+    }
+
+    /** Current month's (calls, estimated USD) based on the active model tier. */
+    fun monthUsage(month: String = java.time.YearMonth.now().toString()): Pair<Int, Double> {
+        if (sp.getString("usage_month", "") != month) return 0 to 0.0
+        val calls = sp.getInt("usage_calls", 0)
+        val input = sp.getLong("usage_in", 0L)
+        val output = sp.getLong("usage_out", 0L)
+        val cacheRead = sp.getLong("usage_cr", 0L)
+        val cacheWrite = sp.getLong("usage_cw", 0L)
+        val m = model.lowercase()
+        val (inPerM, outPerM) = when {
+            "opus" in m -> 15.0 to 75.0
+            "sonnet" in m -> 3.0 to 15.0
+            else -> 1.0 to 5.0 // Haiku pricing tier
+        }
+        val usd = (input * inPerM + output * outPerM + cacheRead * (inPerM * 0.1) + cacheWrite * (inPerM * 1.25)) / 1_000_000.0
+        return calls to usd
+    }
 
     companion object { const val DEFAULT_MODEL = "claude-haiku-5-5" }
 }

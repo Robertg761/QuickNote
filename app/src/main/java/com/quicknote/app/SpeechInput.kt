@@ -30,6 +30,8 @@ class SpeechInput(
     private val onError: (String) -> Unit,
     /** Input loudness normalized to 0..1, called many times per second while listening. */
     private val onLevel: (Float) -> Unit = {},
+    /** When true, never auto-end on silence — keep listening until [stop] is called. */
+    private val handsFree: () -> Boolean = { false },
 ) {
     private var recognizer: SpeechRecognizer? = null
     private val main = Handler(Looper.getMainLooper())
@@ -37,6 +39,7 @@ class SpeechInput(
     private var keepListening = false
     private var active = false
     private var silentRestarts = 0
+    private var busyRetries = 0
     private var heardAnything = false
     /** Set after a network failure: ask the engine for its on-device model and carry on. */
     private var offline = false
@@ -49,6 +52,7 @@ class SpeechInput(
         keepListening = true
         active = true
         silentRestarts = 0
+        busyRetries = 0
         heardAnything = false
         offline = false
         onListeningChanged(true)
@@ -91,8 +95,8 @@ class SpeechInput(
         val r = SpeechRecognizer.createSpeechRecognizer(context)
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() { silentRestarts = 0 }
+            override fun onReadyForSpeech(params: Bundle?) { busyRetries = 0 }
+            override fun onBeginningOfSpeech() { silentRestarts = 0; busyRetries = 0 }
             // rmsdB is roughly -2 (silence) .. 10 (loud speech) on most engines.
             override fun onRmsChanged(rmsdB: Float) = onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -104,7 +108,7 @@ class SpeechInput(
             override fun onResults(results: Bundle?) {
                 if (recognizer !== r) return
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (text.isNotBlank()) { heardAnything = true; silentRestarts = 0; onSegment(text) }
+                if (text.isNotBlank()) { heardAnything = true; silentRestarts = 0; busyRetries = 0; onSegment(text) }
                 if (keepListening) main.post { if (keepListening && recognizer === r) listen() } else finish()
             }
             override fun onError(error: Int) {
@@ -112,12 +116,19 @@ class SpeechInput(
                 onLevel(0f)
                 val silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 if (!keepListening) { finish(); return }
-                // A pause just means "keep going". Give up only after a long quiet stretch.
-                if (silence && ++silentRestarts <= MAX_SILENT_RESTARTS) {
-                    main.post { if (keepListening && recognizer === r) listen() }
+                // A pause just means "keep going". In hands-free mode never time out on silence;
+                // otherwise give up after a long quiet stretch.
+                if (silence && (handsFree() || ++silentRestarts <= MAX_SILENT_RESTARTS)) {
+                    main.postDelayed({ if (keepListening && recognizer === r) listen() }, if (handsFree()) 150L else 0L)
                     return
                 }
                 if (silence && heardAnything) { finish(); return }
+                // Transient engine hiccup while restarting a continuous session: back off briefly and retry.
+                val busy = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT
+                if (busy && ++busyRetries <= 3) {
+                    main.postDelayed({ if (keepListening && recognizer === r) listen() }, 350L * busyRetries)
+                    return
+                }
                 // No signal: try once more with the phone's own (offline) recognizer.
                 val network = error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
                 if (network && !offline) {
