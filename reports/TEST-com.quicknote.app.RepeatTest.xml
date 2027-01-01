@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.quicknote.app.RepeatTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2027-01-01T19:12:18.538Z" hostname="runnervmtxfie" time="0.007">
+  <properties/>
+  <testcase name="pickForMeStartsWithWhatMattersNow" classname="com.quicknote.app.RepeatTest" time="0.003"/>
+  <testcase name="aSnoozedReminderGoesBackOntoTheNextDay" classname="com.quicknote.app.RepeatTest" time="0.002"/>
+  <testcase name="tickingARepeatingNoteMovesItOnAndKeepsAFinishedCopy" classname="com.quicknote.app.RepeatTest" time="0.001"/>
+  <testcase name="plainNotesDoNotRoll" classname="com.quicknote.app.RepeatTest" time="0.001"/>
+  <testcase name="nextDayRespectsTheRhythm" classname="com.quicknote.app.RepeatTest" time="0.0"/>
+  <testcase name="onlyOldIdeasComeBack" classname="com.quicknote.app.RepeatTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
